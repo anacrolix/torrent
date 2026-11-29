@@ -13,11 +13,14 @@ type classicFileIo struct {
 	mu      sync.Mutex
 	writers map[string]*os.File
 	closed  bool
+	modes   fileModes
 }
 
 func newClassicFileIo() fileIo {
-	return &classicFileIo{}
+	return &classicFileIo{modes: defaultFileModes}
 }
+
+func (me *classicFileIo) setModes(modes fileModes) { me.modes = modes }
 
 func (me *classicFileIo) Close() error {
 	me.mu.Lock()
@@ -43,9 +46,12 @@ func (me *classicFileIo) rename(from, to string) error {
 		return err
 	}
 	err := me.closeWriterLocked(from)
-	err = errors.Join(err, me.closeWriterLocked(to))
-	err = errors.Join(err, os.Rename(from, to))
-	return err
+	if renameErr := renameNoReplace(from, to); renameErr != nil {
+		// Nothing was moved onto to, so its cached writer is still good, and pieces could be
+		// writing through it right now.
+		return errors.Join(err, renameErr)
+	}
+	return errors.Join(err, me.closeWriterLocked(to))
 }
 
 func (me *classicFileIo) flush(name string, offset, nbytes int64) error {
@@ -91,7 +97,7 @@ func (me *classicFileIo) openForWrite(p string, size int64) (f fileWriter, err e
 	if cached, ok := me.writers[p]; ok {
 		return classicFileWriter{cached}, nil
 	}
-	cached, err := openFileExtra(p, os.O_RDWR)
+	cached, err := openFileExtra(p, os.O_RDWR, me.modes)
 	if err != nil {
 		return nil, err
 	}

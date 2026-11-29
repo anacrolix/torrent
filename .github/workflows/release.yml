@@ -1,0 +1,32 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Create the release with generated notes
+        run: |
+          # Nothing to do if the release was already made or drafted by hand.
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            exit 0
+          fi
+          if [[ $GITHUB_REF_NAME == *-* ]]; then
+            flags=(--prerelease)
+          else
+            # GitHub picks Latest by date, so a patch release for an older line would take it.
+            latest=$(gh release view --json tagName --jq .tagName)
+            newest=$(printf '%s\n' "$latest" "$GITHUB_REF_NAME" | sort -V | tail -n 1)
+            flags=(--latest="$([[ $newest == "$GITHUB_REF_NAME" ]] && echo true || echo false)")
+          fi
+          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes "${flags[@]}"

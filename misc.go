@@ -6,7 +6,6 @@ import (
 	"math"
 	"net"
 
-	"github.com/RoaringBitmap/roaring/v2"
 	"github.com/anacrolix/missinggo/v2"
 	"github.com/anacrolix/missinggo/v2/panicif"
 	"golang.org/x/time/rate"
@@ -196,7 +195,7 @@ func chunkIndexSpec(index, pieceLength, chunkSize pp.Integer) ChunkSpec {
 	}
 }
 
-func comparePeerTrust(l, r *Peer) int {
+func comparePeerTrust(l, r chunkProvider) int {
 	return l.trust().Cmp(r.trust())
 }
 
@@ -217,12 +216,3 @@ type (
 	InfoHash = infohash.T
 	IpPort   = missinggo.IpPort
 )
-
-func boolSliceToBitmap(slice []bool) (rb roaring.Bitmap) {
-	for i, b := range slice {
-		if b {
-			rb.AddInt(i)
-		}
-	}
-	return
-}

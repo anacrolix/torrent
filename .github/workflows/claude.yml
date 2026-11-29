@@ -40,9 +40,11 @@ jobs:
           # come from forks, and this workflow is how they get reviewed (see
           # claude-code-review.yml), so opt in. Only users with write access can
           # trigger it. On a fork PR Claude pushes to a pr-N branch in this repo
-          # that contains the contributor's commits: keep pr-* out of CI that
-          # holds secrets, and don't release from it. See
-          # https://github.com/anthropics/claude-code-action/blob/main/docs/security.md#pull-requests-from-forks
+          # that contains the contributor's commits, because its app token only
+          # reaches this repository. The push-to-fork job below copies pr-N onto
+          # the fork's branch. Keep pr-* out of CI that holds secrets, and don't
+          # release from it. See
+          # https://github.com/anthropics/claude-code-action/blob/main/docs/security.md
           allow_fork_prs: "true"
 
           # This is an optional setting that allows Claude to read CI results on PRs
@@ -56,4 +58,103 @@ jobs:
           # See https://github.com/anthropics/claude-code-action/blob/main/docs/usage.md
           # or https://code.claude.com/docs/en/cli-reference for available options
           # claude_args: '--allowed-tools Bash(gh pr *)'
+          claude_args: >-
+            --append-system-prompt "On a pull request from a fork, your push goes to a
+            pr-<number> branch in this repository, not to the pull request. After you
+            finish, the push-to-fork job in this workflow copies that branch onto the
+            fork's branch if the author allows maintainer edits. Say that in your
+            comment, link the workflow run, and don't ask the user to push it or to
+            enable maintainer edits unless it is off."
 
+
+  # Claude's app token only reaches this repository, so on a pull request from a
+  # fork its changes land on a pr-N branch here, and the pull request doesn't
+  # change. This job copies pr-N onto the fork's branch when the author allows
+  # maintainer edits, then deletes pr-N.
+  #
+  # It needs a FORK_PUSH_TOKEN secret: a classic personal access token with
+  # public_repo scope, from a user with write access here. Maintainer edits are
+  # granted to such users, and fine-grained tokens can't write to other users'
+  # repositories. Without the secret the job only reports what it would push.
+  #
+  # It runs on a fresh runner, apart from the job that ran Claude on the pull
+  # request's content, and never checks out or runs code. It only fast-forwards
+  # the fork's branch, so commits the author pushed meanwhile are never lost.
+  push-to-fork:
+    needs: claude
+    if: |
+      !cancelled() && needs.claude.result != 'skipped' &&
+      (github.event.issue.pull_request || github.event.pull_request)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    concurrency:
+      group: claude-push-to-fork-${{ github.event.issue.number || github.event.pull_request.number }}
+    steps:
+      - name: Push pr-N to the fork's branch
+        env:
+          PR: ${{ github.event.issue.number || github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+          FORK_PUSH_TOKEN: ${{ secrets.FORK_PUSH_TOKEN }}
+        run: |
+          set -euo pipefail
+          say() { echo "$1"; echo "$1" >> "$GITHUB_STEP_SUMMARY"; }
+
+          pr_json=$(gh api "repos/$REPO/pulls/$PR")
+          head_repo=$(jq -r '.head.repo.full_name // ""' <<<"$pr_json")
+          head_ref=$(jq -r '.head.ref' <<<"$pr_json")
+          state=$(jq -r '.state' <<<"$pr_json")
+          can_modify=$(jq -r '.maintainer_can_modify' <<<"$pr_json")
+
+          if [ "$head_repo" = "$REPO" ]; then
+            echo "Not a fork pull request: Claude pushed to its branch directly."
+            exit 0
+          fi
+          if [ -z "$head_repo" ] || [ "$state" != open ]; then
+            echo "Pull request is $state or its fork is gone: nothing to push to."
+            exit 0
+          fi
+
+          branch="pr-$PR"
+          pr_sha=$(git ls-remote "https://github.com/$REPO" "refs/heads/$branch" | cut -f1)
+          if [ -z "$pr_sha" ]; then
+            echo "No $branch branch: Claude didn't push anything."
+            exit 0
+          fi
+
+          if [ "$can_modify" != true ]; then
+            say "Claude's changes are on [\`$branch\`](https://github.com/$REPO/tree/$branch). They weren't pushed to $head_repo:$head_ref because the pull request doesn't allow edits from maintainers."
+            exit 0
+          fi
+          if [ -z "$FORK_PUSH_TOKEN" ]; then
+            say "Claude's changes are on [\`$branch\`](https://github.com/$REPO/tree/$branch). Add a FORK_PUSH_TOKEN secret to push them to $head_repo:$head_ref automatically."
+            exit 0
+          fi
+
+          # A bare repository with no checkout. The token goes in an HTTP header
+          # set through the environment, so it isn't in any URL or argument.
+          git init -q --bare "$RUNNER_TEMP/push"
+          cd "$RUNNER_TEMP/push"
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0=http.https://github.com/.extraheader
+          GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$FORK_PUSH_TOKEN" | base64 -w0)"
+          export GIT_CONFIG_VALUE_0
+          echo "::add-mask::$GIT_CONFIG_VALUE_0"
+
+          git fetch -q --no-tags "https://github.com/$REPO" "+refs/heads/$branch:refs/claude"
+          git fetch -q --no-tags "https://github.com/$head_repo" "+refs/heads/$head_ref:refs/fork"
+          pr_sha=$(git rev-parse refs/claude)
+          fork_sha=$(git rev-parse refs/fork)
+
+          if [ "$pr_sha" != "$fork_sha" ]; then
+            if ! git merge-base --is-ancestor "$fork_sha" "$pr_sha"; then
+              say "Claude's changes are on [\`$branch\`](https://github.com/$REPO/tree/$branch). They weren't pushed to $head_repo:$head_ref because that branch has commits $branch doesn't (${fork_sha:0:8}). Merge them, or ask Claude again."
+              exit 0
+            fi
+            git push -q "https://github.com/$head_repo" "$pr_sha:refs/heads/$head_ref"
+            say "Pushed Claude's changes (${pr_sha:0:8}) to $head_repo:$head_ref."
+          fi
+          git push -q --force-with-lease="refs/heads/$branch:$pr_sha" "https://github.com/$REPO" ":refs/heads/$branch"
+          echo "Deleted $branch."

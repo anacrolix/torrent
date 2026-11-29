@@ -2,6 +2,98 @@
 
 All notable changes to [anacrolix/torrent](https://github.com/anacrolix/torrent) are documented in this file.
 
+## [v1.64.0] - 2026-11-30
+
+Web seeds are their own type and `Peer` is now an alias of `PeerConn`, per-torrent rate limits,
+hashing statistics, a `nowebtorrent` build tag, faster bencode decoding and peer message writing,
+and many fixes for panics, hangs and stale state in web seeds, trackers and storage. Go 1.27 is now
+required. There are breaking API changes, listed below; as usual for this module they come in a
+minor version.
+
+**Breaking changes:**
+
+- Go 1.27 is required (`go 1.27.0` in go.mod), for generic methods from multiless and generics
+  (#1233, `33c9393f`)
+- `Peer` is now a type alias of `PeerConn`, and web seeds are a separate `*WebSeed` type. Fields
+  that were promoted from the embedded `Peer` (`PeerID`, `PeerClientName`, `PeerExtensionBytes`,
+  `PeerExtensionIDs`, `PeerListenPort`, `PeerMaxRequests`) are still on `PeerConn`, but code that
+  named `PeerConn.Peer` or treated `*Peer` as covering web seeds needs updating.
+  `Torrent.WebseedPeerConns` now returns `[]*WebSeed`; `Torrent.WebSeeds` is added. `PeerConn` no
+  longer has `PeerPrefersEncryption` (#1281, `e1ba7949`)
+- `ReceivedUsefulDataEvent` is its own struct instead of `PeerMessageEvent`: `Source` is a
+  `ChunkSource` (a `*PeerConn` or a `*WebSeed`); `Peer` is kept with the same value but deprecated
+  (#1281, `e1ba7949`)
+
+**Behaviour changes:**
+
+- Pieces just downloaded are hashed before checks of stored data, within a torrent and across
+  torrents, so a large verification no longer holds back a download (#1264, `1b1f7eba`)
+- Pieces whose files are missing or too short are marked incomplete without being hashed (#1137,
+  `9295cef5`). Thanks to @Finomosec
+- Closing the `Client` closes its tracker clients (#1144, `7f4ba724`). Thanks to @gen2brain
+- `Torrent.ModifyTrackers` now stops HTTP and UDP trackers it removes (sending Stopped if they were
+  announced to) and starts ones added back; before, removed trackers kept being announced to
+  (#1275, `5548cc3e`). Thanks to @saltglass
+
+Changes:
+
+- Add `Torrent.SetRateLimiters` for per-torrent download and upload limits, checked as well as the
+  client's limits (#1288, `e9c2358f`). Thanks to @saltglass
+- Report pieces queued for hashing and being hashed (`TorrentGauges`), and pieces hashed good, bad,
+  missing or with errors (`TorrentStatCounters`, `ClientStats`) (#1274, `69d693f2`). Thanks to
+  @Finomosec
+- Add a `nowebtorrent` build tag that leaves out WebRTC peers, websocket trackers and pion (about
+  4 MB of binary) (#1126, `d6e89a32`). Thanks to @Finomosec
+- storage: `NewFileClientOpts.FilePerm`, `DirPerm` and `KeepFileModes` let callers choose file and
+  directory modes and keep permissions managed outside the client, such as default ACLs (#1255,
+  `a60af988`, fixes #1254). Thanks to @whlsxl
+- storage: optional `PieceCompletionTorrentDeleter`, implemented by the Bolt and buffered piece
+  completion stores, removes a torrent's stored completion state (`c1067d71`, `5e31011b`,
+  `28b2e133`). Thanks to @Aodi
+- Fix re-adding a dropped torrent reusing stale announce state, which could skip the Started
+  announce and find no peers (#1081, `b0c70dce`, `f601c604`). Thanks to @Aodi
+- Fix web seed downloads of v2 torrents with short pieces between files, which panicked or blocked
+  (#1127, `b2cc7f7a`). Thanks to @Finomosec
+- Fix a panic when a planned web seed request's first chunk is no longer wanted (#1140,
+  `9701fa38`). Thanks to @Finomosec
+- Fix a closed web seed staying in its torrent, and a panic from returning its piece availability
+  twice (#1284, `c666b1a3`)
+- Fix a panic when setting the info of a v2 torrent with empty files after a piece (#1265,
+  `c7d45076`)
+- Fix `Peer` methods (`Stats`, `Close`, `DownloadRate`) panicking in the `NewPeer` callback before
+  the peer's torrent is known (`ccfcfe76`, `89624e6c`)
+- Fix requesting the same v2 piece hashes over and over (#1246, `7cbe9636`). Thanks to @Sahil-4555
+- metainfo: return an error instead of panicking for a magnet link with a padded base32 btih
+  (#1236, `1580222d`). Thanks to @somaz94
+- Fix WebRTC data channel reads across SCTP message boundaries (#1227, `b6ae5794`). Thanks to
+  @jasminsehic
+- Apply the initial upload and download settings before adding peers (#1250, `30c8ef59`). Thanks
+  to @powerman2026
+- storage: fix reading and writing pieces that span an empty file with mmap storage (#1248,
+  `7b78033e`), and closing a classic part file that pieces are still writing to (#1247,
+  `c021e79b`). Thanks to @Sahil-4555
+- storage: fsync promoted read-only files through a read-only handle (#1232, `1457fd6e`). Thanks
+  to @DataHearth
+- Return the write error for a piece message's data (#1249, `c46af6f6`), and don't close a UDP
+  tracker conn twice (#1267, `e96e987b`). Thanks to @Sahil-4555
+- Free web seed scheduling state so dropped torrents can be garbage collected (#1272, `86c739b7`,
+  fixes #1271). Thanks to @istancescu
+- Performance: faster bencode struct decoding that also fixes stale-buffer bugs (#1237,
+  `2085481c`); peer messages written without reflection (#1251, `2a4789c4`, thanks to
+  @Sahil-4555); MSE decrypts in place (#1260, `2dd6544e`, thanks to @g4lb); v2 piece counts and
+  lengths computed once instead of per chunk, with `metainfo.Info.CachePieceLengths` (#1261,
+  `fd59ba78`); announce requests built at dispatch and finished announces applied in batches,
+  and announce rows reindexed only when a torrent becomes busy or idle, which held the client lock
+  for seconds with many trackers (#1139, `2b1ad234`, #1273, `7ed5d797`, thanks to @Finomosec)
+- Smaller binaries: `indexed` no longer uses go-cmp outside tests (#1253, `6039ccd6`). Thanks to
+  @AskAlexSharov
+- Internal: message-derived peer state moved to `internal/peer-wire`; `PeerRequests` is an alias
+  of an ordered bitmap; multiless `Compare`/`Then` (#1258, #1278, #1269, #1270)
+- CI and docs: GitHub Releases are created from pushed version tags; test go.mod's Go version and
+  stable; CircleCI removed; README and doc link refresh; contributing and security reporting
+  guidance (#1230, #1235, #1234, #1262, #1286, #1289, `bc54f7b3`, `b5be0a43`, `48ca5fa4`). Thanks to
+  @Sahil-4555
+
 ## [v1.63.0] - 2026-11-17
 
 Security and hardening release: more fixes for remote crashes and resource exhaustion from

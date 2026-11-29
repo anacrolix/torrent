@@ -110,23 +110,24 @@ func (me *torrentStorage) WriteAt(b []byte, off int64) (int, error) {
 }
 
 type torrentStorageClient struct {
-	ts *torrentStorage
+	ts       *torrentStorage
+	capacity storage.TorrentCapacity
 }
 
 func (t torrentStorageClient) OpenTorrent(ctx context.Context, info *metainfo.Info, infoHash metainfo.Hash) (storage.TorrentImpl, error) {
 	ts := t.ts
-	return storage.TorrentImpl{Piece: ts.Piece, Close: ts.Close}, nil
+	return storage.TorrentImpl{Piece: ts.Piece, Close: ts.Close, Capacity: t.capacity}, nil
 }
 
 func BenchmarkConnectionMainReadLoop(b *testing.B) {
 	var cl Client
 	cfg := TestingConfig(b)
 	ts := &torrentStorage{}
-	cfg.DefaultStorage = &torrentStorageClient{ts}
+	cfg.DefaultStorage = &torrentStorageClient{ts: ts}
 	cl.init(cfg)
 	t, _ := cl.AddTorrentOpt(AddTorrentOpts{
 		InfoHash:                 testingTorrentInfoHash,
-		Storage:                  &torrentStorageClient{ts},
+		Storage:                  &torrentStorageClient{ts: ts},
 		DisableInitialPieceCheck: true,
 	})
 	qt.Assert(b, qt.IsNil(t.setInfoUnlocked(&metainfo.Info{
@@ -639,13 +640,13 @@ func TestServePeerRequestTorrentClosedStorageReadFails(t *testing.T) {
 	var cl Client
 	cfg := TestingConfig(t)
 	ts := &torrentStorage{}
-	cfg.DefaultStorage = &torrentStorageClient{ts}
+	cfg.DefaultStorage = &torrentStorageClient{ts: ts}
 	cl.init(cfg)
 	t.Cleanup(func() { cl.Close() })
 
 	tor, _ := cl.AddTorrentOpt(AddTorrentOpts{
 		InfoHash:                 testingTorrentInfoHash,
-		Storage:                  &torrentStorageClient{ts},
+		Storage:                  &torrentStorageClient{ts: ts},
 		DisableInitialPieceCheck: true,
 	})
 	qt.Assert(t, qt.IsNil(tor.setInfoUnlocked(&metainfo.Info{
@@ -712,7 +713,7 @@ func TestPeerConnPeerRequestDataLifecycle(t *testing.T) {
 	}
 
 	t.Run("close", func(t *testing.T) {
-		pc, r, baseline := newConn(t, &torrentStorageClient{&torrentStorage{}})
+		pc, r, baseline := newConn(t, &torrentStorageClient{ts: &torrentStorage{}})
 		prd := pc.getPeerRequestData(r.Length.Int())
 		g.MakeMapIfNil(&pc.readyPeerRequests)
 		pc.readyPeerRequests[r] = prd
@@ -721,7 +722,7 @@ func TestPeerConnPeerRequestDataLifecycle(t *testing.T) {
 	})
 
 	t.Run("cancel", func(t *testing.T) {
-		pc, r, baseline := newConn(t, &torrentStorageClient{&torrentStorage{}})
+		pc, r, baseline := newConn(t, &torrentStorageClient{ts: &torrentStorage{}})
 		prd := pc.getPeerRequestData(r.Length.Int())
 		pc.wireState.SentUnchoke()
 		pc.wireState.RecvRequest(r, 1)
@@ -732,7 +733,7 @@ func TestPeerConnPeerRequestDataLifecycle(t *testing.T) {
 	})
 
 	t.Run("choke cleanup", func(t *testing.T) {
-		pc, r, baseline := newConn(t, &torrentStorageClient{&torrentStorage{}})
+		pc, r, baseline := newConn(t, &torrentStorageClient{ts: &torrentStorage{}})
 		prd := pc.getPeerRequestData(r.Length.Int())
 		pc.wireState.SentUnchoke()
 		pc.wireState.RecvRequest(r, 1)
@@ -757,7 +758,7 @@ func TestPeerConnPeerRequestDataLifecycle(t *testing.T) {
 	})
 
 	t.Run("read error", func(t *testing.T) {
-		pc, r, baseline := newConn(t, &torrentStorageClient{&torrentStorage{}})
+		pc, r, baseline := newConn(t, &torrentStorageClient{ts: &torrentStorage{}})
 		_, err := pc.readPeerRequestData(r)
 		qt.Assert(t, qt.IsNotNil(err))
 		qt.Check(t, qt.Equals(outstandingChunkPoolBuffers(), baseline))
@@ -913,7 +914,7 @@ func TestCloseUndoesRequests(t *testing.T) {
 	t.Cleanup(func() { cl.Close() })
 	tor, _ := cl.AddTorrentOpt(AddTorrentOpts{
 		InfoHash:                 testingTorrentInfoHash,
-		Storage:                  &torrentStorageClient{&torrentStorage{}},
+		Storage:                  &torrentStorageClient{ts: &torrentStorage{}},
 		DisableInitialPieceCheck: true,
 	})
 	qt.Assert(t, qt.IsNil(tor.setInfoUnlocked(&metainfo.Info{

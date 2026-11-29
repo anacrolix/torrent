@@ -40,11 +40,11 @@ func benchContention(b *testing.B, kind string, k int) {
 		b.Cleanup(func() { f.Close() })
 		ts.file = f
 	}
-	cfg.DefaultStorage = &torrentStorageClient{ts}
+	cfg.DefaultStorage = &torrentStorageClient{ts: ts}
 	cl.init(cfg)
 	t, _ := cl.AddTorrentOpt(AddTorrentOpts{
 		InfoHash:                 testingTorrentInfoHash,
-		Storage:                  &torrentStorageClient{ts},
+		Storage:                  &torrentStorageClient{ts: ts},
 		DisableInitialPieceCheck: true,
 	})
 	const numPieces = 256

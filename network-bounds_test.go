@@ -14,6 +14,7 @@ import (
 	"github.com/go-quicktest/qt"
 
 	"github.com/anacrolix/torrent/bencode"
+	peerWire "github.com/anacrolix/torrent/internal/peer-wire"
 	"github.com/anacrolix/torrent/internal/testutil"
 	"github.com/anacrolix/torrent/metainfo"
 	pp "github.com/anacrolix/torrent/peer_protocol"
@@ -159,6 +160,51 @@ func TestHashRequestRangeDoesNotWrap(t *testing.T) {
 	qt.Check(t, qt.IsNil(err))
 	_, err = c.getHashes(&pp.Message{PiecesRoot: root, Index: math.MaxUint32, Length: 2})
 	qt.Check(t, qt.IsNotNil(err))
+}
+
+// A peer's hash request for a file after an empty one, and its hash reply to ours, must not panic
+// looking the file up by its pieces root, which empty files don't have.
+func TestHashesForFileAfterEmptyFile(t *testing.T) {
+	mi, err := metainfo.LoadFromFile("testdata/bittorrent-v2-test.torrent")
+	qt.Assert(t, qt.IsNil(err))
+	info, err := mi.UnmarshalInfo()
+	qt.Assert(t, qt.IsNil(err))
+	// Sorts before the torrent's other files.
+	info.FileTree.Dir["0"] = metainfo.FileTree{}
+	mi.InfoBytes = bencode.MustMarshal(&info)
+	cl, err := NewClient(TestingConfig(t))
+	qt.Assert(t, qt.IsNil(err))
+	defer cl.Close()
+	tt, err := cl.AddTorrent(mi)
+	qt.Assert(t, qt.IsNil(err))
+	<-tt.GotInfo()
+	cl.lock()
+	defer cl.unlock()
+	files := tt.Files()
+	qt.Assert(t, qt.IsFalse(files[0].piecesRoot.Ok))
+	// Not the first file with a pieces root.
+	last := files[len(files)-1]
+	root := last.piecesRoot.Unwrap()
+	var layer [][32]byte
+	for b := []byte(mi.PieceLayers[string(root[:])]); len(b) > 0; b = b[32:] {
+		layer = append(layer, [32]byte(b))
+	}
+	qt.Assert(t, qt.IsTrue(len(layer) > 8))
+	c := cl.newConnection(nil, newConnectionOpts{network: "test"})
+	c.setTorrent(tt)
+	c.initMessageWriter()
+	req := pp.Message{Type: pp.HashRequest, PiecesRoot: root, BaseLayer: c.hashesBaseLayer(), Length: 8}
+
+	qt.Assert(t, qt.IsNil(c.onHashRequest(&req)))
+	d := pp.Decoder{R: bufio.NewReader(bytes.NewReader(c.messageWriter.writeBuffer.Bytes())), MaxLength: 1 << 20}
+	var resp pp.Message
+	qt.Assert(t, qt.IsNil(d.Decode(&resp)))
+	qt.Assert(t, qt.Equals(resp.Type, pp.Hashes))
+	qt.Check(t, qt.DeepEquals(resp.Hashes, layer[:8]))
+
+	// The same hashes as the peer's reply to our request.
+	c.wireState.SentHashRequest(peerWire.HashRequestFromMessage(&req))
+	qt.Check(t, qt.IsNil(c.onReadHashes(&resp)))
 }
 
 type pingCountingDhtServer struct {

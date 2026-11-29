@@ -8,7 +8,6 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
-	"expvar"
 	"fmt"
 	"io"
 	"log/slog"
@@ -33,17 +32,16 @@ import (
 	"github.com/anacrolix/missinggo/v2/panicif"
 	"github.com/anacrolix/missinggo/v2/pproffd"
 	"github.com/anacrolix/sync"
-	"github.com/anacrolix/torrent/internal/amortize"
-	"github.com/anacrolix/torrent/internal/extracmp"
-	"github.com/anacrolix/torrent/tracker"
-	"github.com/anacrolix/torrent/webtorrent"
-	"github.com/cespare/xxhash"
+	"github.com/cespare/xxhash/v2"
 	"github.com/dustin/go-humanize"
 	gbtree "github.com/google/btree"
-	"github.com/pion/webrtc/v4"
+
+	"github.com/anacrolix/torrent/internal/amortize"
+	"github.com/anacrolix/torrent/internal/extracmp"
 
 	"github.com/anacrolix/torrent/bencode"
 	"github.com/anacrolix/torrent/internal/check"
+	peerWire "github.com/anacrolix/torrent/internal/peer-wire"
 	"github.com/anacrolix/torrent/iplist"
 	"github.com/anacrolix/torrent/metainfo"
 	"github.com/anacrolix/torrent/mse"
@@ -102,8 +100,11 @@ type Client struct {
 
 	acceptLimiter map[ipStr]int
 	numHalfOpen   int
+	// Accepted connections that are still in the handshake phase.
+	pendingIncomingHandshakes pendingIncomingHandshakes
 
-	websocketTrackers                websocketTrackers
+	// Webtorrent state, empty with the nowebtorrent build tag.
+	clientWebtorrent
 	regularTrackerAnnounceDispatcher regularTrackerAnnounceDispatcher
 
 	numWebSeedRequests map[webseedHostKeyHandle]int
@@ -382,42 +383,7 @@ func (cl *Client) init(cfg *ClientConfig) {
 		}
 	}
 
-	cl.websocketTrackers = websocketTrackers{
-		PeerId: cl.peerID,
-		Slogger: cl.slogger.With("name", "websocketTrackers"),
-		GetAnnounceRequest: func(
-			event tracker.AnnounceEvent, infoHash [20]byte,
-		) (
-			tracker.AnnounceRequest, error,
-		) {
-			cl.lock()
-			defer cl.unlock()
-			t, ok := cl.torrentsByShortHash[infoHash]
-			if !ok {
-				return tracker.AnnounceRequest{}, errors.New("torrent not tracked by client")
-			}
-			return t.announceRequest(event, infoHash), nil
-		},
-		Proxy:                      cl.config.HTTPProxy,
-		WebsocketTrackerHttpHeader: cl.config.WebsocketTrackerHttpHeader,
-		ICEServers:                 cl.ICEServers(),
-		DialContext:                cl.config.TrackerDialContext,
-		callbacks:                  &cl.config.Callbacks,
-		OnConn: func(dc webtorrent.DataChannelConn, dcc webtorrent.DataChannelContext) {
-			cl.lock()
-			defer cl.unlock()
-			t, ok := cl.torrentsByShortHash[dcc.InfoHash]
-			if !ok {
-				cl.logger.WithDefaultLevel(log.Warning).Printf(
-					"got webrtc conn for unloaded torrent with infohash %x",
-					dcc.InfoHash,
-				)
-				dc.Close()
-				return
-			}
-			go t.onWebRtcConn(dc, dcc)
-		},
-	}
+	cl.clientWebtorrent = cl.newClientWebtorrent()
 
 	cl.webseedRequestTimer = time.AfterFunc(webseedRequestUpdateTimerInterval, cl.updateWebseedRequestsTimerFunc)
 }
@@ -622,6 +588,7 @@ func (cl *Client) Close() (errs []error) {
 	panicif.NotZero(len(cl.torrents))
 	panicif.NotZero(len(cl.torrentsByShortHash))
 	cl.clearPortMappings()
+	errs = append(errs, cl.regularTrackerAnnounceDispatcher.close()...)
 	for i := range cl.onClose {
 		cl.onClose[len(cl.onClose)-1-i]()
 	}
@@ -721,9 +688,15 @@ func (cl *Client) acceptConnections(l Listener) {
 					return log.Fmsg("rejecting accepted conn: %v", reject)
 				})
 				conn.Close()
-			} else {
-				go cl.incomingConnection(conn)
+				return
 			}
+			releaseHandshake, ok := cl.reservePendingIncomingHandshake(conn.RemoteAddr())
+			if !ok {
+				torrent.Add("accepted connections dropped at pending handshake limit", 1)
+				conn.Close()
+				return
+			}
+			go cl.incomingConnection(conn, releaseHandshake)
 			cl.logger.LazyLog(log.Debug, func() log.Msg {
 				return log.Fmsg("accepted %q connection at %q from %q",
 					l.Addr().Network(),
@@ -743,7 +716,9 @@ func regularNetConnPeerConnConnString(nc net.Conn) string {
 	return fmt.Sprintf("%s-%s", nc.LocalAddr(), nc.RemoteAddr())
 }
 
-func (cl *Client) incomingConnection(nc net.Conn) {
+// releaseHandshake is called when the handshake phase ends.
+func (cl *Client) incomingConnection(nc net.Conn, releaseHandshake func()) {
+	defer releaseHandshake()
 	defer nc.Close()
 	if tc, ok := nc.(*net.TCPConn); ok {
 		tc.SetLinger(0)
@@ -759,7 +734,7 @@ func (cl *Client) incomingConnection(nc net.Conn) {
 			connString:      regularNetConnPeerConnConnString(nc),
 		})
 	c.Discovery = PeerSourceIncoming
-	cl.runReceivedConn(c)
+	cl.runReceivedConn(c, releaseHandshake)
 
 	cl.lock()
 	c.close()
@@ -1218,7 +1193,8 @@ func (cl *Client) receiveHandshakes(c *PeerConn) (t *Torrent, err error) {
 	return
 }
 
-var successfulPeerWireProtocolHandshakePeerReservedBytes expvar.Map
+// Keyed by the peer's reserved bytes, which it can choose freely.
+var successfulPeerWireProtocolHandshakePeerReservedBytes boundedExpvarMap
 
 func init() {
 	torrent.Set(
@@ -1231,11 +1207,11 @@ func (cl *Client) connBtHandshake(ctx context.Context, c *PeerConn, ih *metainfo
 	if err != nil {
 		return
 	}
-	successfulPeerWireProtocolHandshakePeerReservedBytes.Add(
-		hex.EncodeToString(res.PeerExtensionBits[:]), 1)
+	successfulPeerWireProtocolHandshakePeerReservedBytes.addSafeKey(
+		hex.EncodeToString(res.PeerExtensionBits[:]))
 	ret = res.Hash
-	c.PeerExtensionBytes = res.PeerExtensionBits
-	c.PeerID = res.PeerID
+	peerWire.RecvHandshake(&c.peerHandshake, res)
+	c.wireState.Handshook(reservedBits, c.peerHandshake)
 	c.completedHandshake = time.Now()
 	if cb := cl.config.Callbacks.CompletedHandshake; cb != nil {
 		cb(c, res.Hash)
@@ -1243,12 +1219,13 @@ func (cl *Client) connBtHandshake(ctx context.Context, c *PeerConn, ih *metainfo
 	return
 }
 
-func (cl *Client) runReceivedConn(c *PeerConn) {
+func (cl *Client) runReceivedConn(c *PeerConn, releaseHandshake func()) {
 	err := c.conn.SetDeadline(time.Now().Add(cl.config.HandshakesTimeout))
 	if err != nil {
 		panic(err)
 	}
 	t, err := cl.receiveHandshakes(c)
+	releaseHandshake()
 	if err != nil {
 		cl.logger.LazyLog(log.Debug, func() log.Msg {
 			return log.Fmsg(
@@ -1258,9 +1235,11 @@ func (cl *Client) runReceivedConn(c *PeerConn) {
 			)
 		})
 		torrent.Add("error receiving handshake", 1)
-		cl.lock()
-		cl.onBadAccept(c.RemoteAddr)
-		cl.unlock()
+		if acceptedConnSourceVerified(c) {
+			cl.lock()
+			cl.onBadAccept(c.RemoteAddr)
+			cl.unlock()
+		}
 		return
 	}
 	if t == nil {
@@ -1284,10 +1263,8 @@ func (cl *Client) runReceivedConn(c *PeerConn) {
 func (t *Torrent) runHandshookConn(pc *PeerConn) error {
 	pc.setTorrent(t)
 	cl := t.cl
-	for i, b := range cl.config.MinPeerExtensions {
-		if pc.PeerExtensionBytes[i]&b != b {
-			return fmt.Errorf("peer did not meet minimum peer extensions: %x", pc.PeerExtensionBytes[:])
-		}
+	if !peerWire.MeetsMinExtensions(pc.PeerExtensionBytes, cl.config.MinPeerExtensions) {
+		return fmt.Errorf("peer did not meet minimum peer extensions: %x", pc.PeerExtensionBytes[:])
 	}
 	if pc.PeerID == cl.peerID {
 		if pc.outgoing {
@@ -1406,11 +1383,11 @@ func (pc *PeerConn) sendInitialMessages() {
 		if pc.fastEnabled() {
 			if t.haveAllPieces() {
 				pc.write(pp.Message{Type: pp.HaveAll})
-				pc.sentHaves.AddRange(0, uint64(pc.t.NumPieces()))
+				pc.wireState.SentHaveAll(pc.t.NumPieces())
 				return
 			} else if !t.haveAnyPieces() {
 				pc.write(pp.Message{Type: pp.HaveNone})
-				pc.sentHaves.Clear()
+				pc.wireState.SentHaveNone()
 				return
 			}
 		}
@@ -1456,10 +1433,9 @@ func (cl *Client) gotMetadataExtensionMsg(payload []byte, t *Torrent, c *PeerCon
 	switch d.Type {
 	case pp.DataMetadataExtensionMsgType:
 		c.modifyRelevantConnStats(add(1, func(cs *ConnStats) *Count { return &cs.MetadataChunksRead }))
-		if !c.requestedMetadataPiece(piece) {
+		if !c.wireState.RecvMetadataPiece(piece) {
 			return fmt.Errorf("got unexpected piece %d", piece)
 		}
-		c.metadataRequests[piece] = false
 		if d.TotalSize != len(t.metadataBytes) {
 			// The peer has a different idea of the metadata. Don't mix its data into ours.
 			c.protocolLogger.Levelf(log.Debug, "ignoring metadata piece for total size %v", d.TotalSize)
@@ -1573,6 +1549,10 @@ func (cl *Client) newTorrentOpt(opts AddTorrentOpts) (t *Torrent) {
 		ignoreUnverifiedPieceCompletion: opts.IgnoreUnverifiedPieceCompletion,
 		initialPieceCheckDisabled:       opts.DisableInitialPieceCheck,
 		deferStorageOpen:                opts.DeferStorageOpen,
+		dataUploadDisallowed:            opts.DisallowDataUpload,
+	}
+	if opts.DisallowDataDownload {
+		t.dataDownloadDisallowed.Set()
 	}
 	g.MakeMap(&t.webSeeds)
 	t.closedCtx, t.closedCtxCancel = context.WithCancelCause(context.Background())
@@ -1580,10 +1560,13 @@ func (cl *Client) newTorrentOpt(opts AddTorrentOpts) (t *Torrent) {
 	var salt [8]byte
 	rand.Read(salt[:])
 	t.smartBanCache.Hash = func(b []byte) uint64 {
-		h := xxhash.New()
-		h.Write(salt[:])
-		h.Write(b)
-		return h.Sum64()
+		// Keep the digest on the stack to avoid a heap allocation per recorded and checked block on
+		// the receive hot path; xxhash.New would allocate one.
+		var d xxhash.Digest
+		d.Reset()
+		d.Write(salt[:])
+		d.Write(b)
+		return d.Sum64()
 	}
 	t.smartBanCache.Init()
 	t.networkingEnabled.Set()
@@ -1881,13 +1864,13 @@ func (cl *Client) banPeerIP(ip net.IP) {
 	g.MakeMapIfNil(&cl.badPeerIPs)
 	cl.badPeerIPs[ipAddr] = struct{}{}
 	for t := range cl.torrents {
-		t.iterPeers(func(p *Peer) {
+		for p := range t.conns {
 			if p.remoteIp().Equal(ip) {
 				t.slogger().Debug("dropping peer with banned ip", "peer", p, "ip", ip)
 				// Should this be a close?
 				p.drop()
 			}
-		})
+		}
 	}
 }
 
@@ -1904,22 +1887,19 @@ func (cl *Client) newConnection(nc net.Conn, opts newConnectionOpts) (c *PeerCon
 		panic(opts.remoteAddr)
 	}
 	c = &PeerConn{
-		Peer: Peer{
-			cl:          cl,
-			outgoing:    opts.outgoing,
-			choking:     true,
-			peerChoking: true,
-
-			RemoteAddr:      opts.remoteAddr,
-			localPublicAddr: opts.localPublicAddr,
-			Network:         opts.network,
-			callbacks:       &cl.config.Callbacks,
+		cl:         cl,
+		RemoteAddr: opts.remoteAddr,
+		callbacks:  &cl.config.Callbacks,
+		outgoing:   opts.outgoing,
+		peerExtendedHandshake: peerWire.ExtendedHandshake{
+			PeerMaxRequests: 250,
 		},
-		PeerMaxRequests: 250,
+		localPublicAddr: opts.localPublicAddr,
+		Network:         opts.network,
+		wireState:       new(peerWire.NewState()),
 		connString:      opts.connString,
 		conn:            nc,
 	}
-	c.initRequestState()
 	// TODO: Need to be much more explicit about this, including allowing non-IP bannable addresses.
 	if opts.remoteAddr != nil {
 		netipAddrPort, err := netip.ParseAddrPort(opts.remoteAddr.String())
@@ -1927,8 +1907,6 @@ func (cl *Client) newConnection(nc net.Conn, opts newConnectionOpts) (c *PeerCon
 			c.bannableAddr = g.Some(netipAddrPort.Addr())
 		}
 	}
-	c.legacyPeerImpl = c
-	c.peerImpl = c
 	c.setPeerLoggers(cl.logger, cl.slogger)
 	c.setRW(connStatsReadWriter{nc, c})
 	c.r = cl.newDownloadRateLimitedReader(c.r)
@@ -1938,7 +1916,7 @@ func (cl *Client) newConnection(nc net.Conn, opts newConnectionOpts) (c *PeerCon
 		opts.remoteAddr, opts.network, opts.outgoing,
 	)
 	for _, f := range cl.config.Callbacks.NewPeer {
-		f(&c.Peer)
+		f(c)
 	}
 	return
 }
@@ -2106,16 +2084,6 @@ func (cl *Client) String() string {
 	return fmt.Sprintf("<%[1]T %[1]p>", cl)
 }
 
-func (cl *Client) ICEServers() []webrtc.ICEServer {
-	var ICEServers []webrtc.ICEServer
-	if cl.config.ICEServerList != nil {
-		ICEServers = cl.config.ICEServerList
-	} else if cl.config.ICEServers != nil {
-		ICEServers = []webrtc.ICEServer{{URLs: cl.config.ICEServers}}
-	}
-	return ICEServers
-}
-
 // Returns connection-level aggregate connStats at the Client level. See the comment on
 // TorrentStats.ConnStats. You probably want Client.Stats() instead.
 func (cl *Client) ConnStats() ConnStats {
@@ -2167,6 +2135,26 @@ func (cl *Client) canStartPieceHashers() bool {
 	return cl.belowMaxActivePieceHashers()
 }
 
+// Torrents with just downloaded pieces get hashers first. Then the largest, as those are preferred
+// by webseeds, and will cause less thrashing.
+func hashFirst(a, b *Torrent) bool {
+	ad, bd := !a.piecesDownloadedForHash.IsEmpty(), !b.piecesDownloadedForHash.IsEmpty()
+	if ad != bd {
+		return ad
+	}
+	return a.length() > b.length()
+}
+
+// Reports whether a torrent other than except has just downloaded pieces waiting for a hasher.
+func (cl *Client) downloadedPiecesWaitForHash(except *Torrent) bool {
+	for t := range cl.torrents {
+		if t != except && t.considerStartingHashers() && !t.piecesDownloadedForHash.IsEmpty() {
+			return true
+		}
+	}
+	return false
+}
+
 func (cl *Client) startPieceHashers() {
 	if !cl.canStartPieceHashers() {
 		return
@@ -2184,11 +2172,7 @@ func (cl *Client) startPieceHashers() {
 	if len(ts) == 0 {
 		return
 	}
-	// Sort largest torrents first, as those are preferred by webseeds, and will cause less
-	// thrashing.
-	h := heap.InterfaceForSlice(&ts, func(a, b *Torrent) bool {
-		return a.length() > b.length()
-	})
+	h := heap.InterfaceForSlice(&ts, hashFirst)
 	heap.Init(h)
 	for h.Len() > 0 {
 		t := heap.Pop(h)

@@ -1,6 +1,8 @@
 package torrent
 
 import (
+	"bufio"
+	"bytes"
 	"fmt"
 	"io"
 	"math"
@@ -76,7 +78,7 @@ func TestReceiveChunkMustMatchRequest(t *testing.T) {
 			tt, c := newNetworkBoundsTestConn(t, TestingConfig(t), true)
 			qt.Assert(t, qt.Equals(tt.pieceLength(0), pp.Integer(5)))
 			ri := tt.requestIndexFromRequest(Request{Index: 0})
-			c.validReceiveChunks = map[RequestIndex]int{ri: 1}
+			c.wireState.ExpectChunk(tt.requestIndexToRequest(ri))
 			err := c.receiveChunk(&pp.Message{
 				Type:  pp.Piece,
 				Index: 0,
@@ -297,7 +299,7 @@ func TestMetadataSizeNotResetByOnePeer(t *testing.T) {
 	qt.Check(t, qt.HasLen(tt.metadataBytes, realSize))
 	qt.Check(t, qt.IsTrue(tt.haveMetadataPiece(0)))
 	// Data for b's size isn't mixed into ours.
-	b.metadataRequests = []bool{true}
+	b.wireState.SentMetadataRequest(0)
 	payload := append(bencode.MustMarshal(pp.ExtendedMetadataRequestMsg{
 		Piece:     0,
 		TotalSize: realSize + 1,
@@ -309,4 +311,25 @@ func TestMetadataSizeNotResetByOnePeer(t *testing.T) {
 	handshake(newConn(), realSize+1)
 	qt.Check(t, qt.HasLen(tt.metadataBytes, realSize+1))
 	qt.Check(t, qt.IsFalse(tt.haveMetadataPiece(0)))
+}
+
+// Peers choose their reserved bytes freely, and each distinct value was a new expvar key.
+func TestReservedBytesExpvarBounded(t *testing.T) {
+	var m boundedExpvarMap
+	for i := range maxBoundedExpvarMapKeys + 10 {
+		m.addSafeKey(fmt.Sprintf("%016x", i))
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	qt.Check(t, qt.Equals(len(m.keys), maxBoundedExpvarMapKeys))
+	qt.Check(t, qt.Equals(m.Get("other").String(), "10"))
+}
+
+// A length prefix of 0xffffffff overflowed int on 32-bit platforms, so the message was reported
+// as fully buffered. Run with GOARCH=386 to cover that.
+func TestFullMessageBufferedMaxLength(t *testing.T) {
+	r := bufio.NewReader(bytes.NewReader([]byte{0xff, 0xff, 0xff, 0xff, byte(pp.Piece)}))
+	r.Peek(5)
+	qt.Check(t, qt.IsFalse(fullMessageBuffered(r)))
+	qt.Check(t, qt.IsFalse(bufferedMessageIsPiece(r)))
 }

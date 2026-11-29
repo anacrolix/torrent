@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math/bits"
 	"math/rand"
 	"net"
 	"net/netip"
@@ -359,7 +360,6 @@ func (cn *PeerConn) close() {
 // Writes a message into the write buffer. Returns whether it's okay to keep writing. Writing is
 // done asynchronously, so it may be that we're not able to honour backpressure from this method.
 func (cn *PeerConn) write(msg pp.Message) bool {
-	torrent.Add(fmt.Sprintf("messages written of type %s", msg.Type.String()), 1)
 	// We don't need to track bytes here because the connection's Writer has that behaviour injected
 	// (although there's some delay between us buffering the message, and the connection writer
 	// flushing it out.).
@@ -649,8 +649,17 @@ func (c *PeerConn) requestPendingMetadata() {
 	}
 }
 
+// The expvar keys counting messages written by type, built once rather than formatted for every
+// message written.
+var messagesWrittenOfTypeKeys = func() (keys [256]string) {
+	for i := range keys {
+		keys[i] = fmt.Sprintf("messages written of type %s", pp.MessageType(i))
+	}
+	return
+}()
+
 func (cn *PeerConn) wroteMsg(msg *pp.Message) {
-	torrent.Add(fmt.Sprintf("messages written of type %s", msg.Type.String()), 1)
+	torrent.Add(messagesWrittenOfTypeKeys[msg.Type], 1)
 	if msg.Type == pp.Extended {
 		for name, id := range cn.PeerExtensionIDs {
 			if id != msg.ExtendedID {
@@ -696,11 +705,20 @@ func (me *PeerConn) numPeerRequests() int {
 	return me.wireState.NumPeerRequests()
 }
 
+// The power of two keys for requestedChunkLengthKey, formatted once rather than for every request
+// read.
+var requestedChunkLengthKeys = func() (keys [32]string) {
+	for i := range keys {
+		keys[i] = strconv.FormatUint(1<<i, 10)
+	}
+	return
+}()
+
 // The expvar key for a peer-requested chunk length. Lengths are peer-controlled, so only powers of
 // two get their own key, keeping the number of keys in the global map bounded.
 func requestedChunkLengthKey(l pp.Integer) string {
 	if l != 0 && l&(l-1) == 0 {
-		return strconv.FormatUint(l.Uint64(), 10)
+		return requestedChunkLengthKeys[bits.TrailingZeros32(uint32(l))]
 	}
 	return "other"
 }

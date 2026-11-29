@@ -943,3 +943,25 @@ func TestCloseUndoesRequests(t *testing.T) {
 	cl.unlock()
 	qt.Check(t, qt.Equals(pc.PeerPieces().GetCardinality(), 0))
 }
+
+// Each message written is counted once, under its type's key.
+func TestMessagesWrittenOfTypeCounter(t *testing.T) {
+	qt.Check(t, qt.Equals(messagesWrittenOfTypeKeys[pp.Choke], "messages written of type Choke"))
+	qt.Check(t, qt.Equals(messagesWrittenOfTypeKeys[200], "messages written of type MessageType(200)"))
+	cl := newTestingClient(t)
+	c := cl.newConnection(nil, newConnectionOpts{network: "test"})
+	c.setTorrent(cl.newTorrentForTesting())
+	c.initMessageWriter()
+	cl.lock()
+	defer cl.unlock()
+	// The counter is process wide, so compare it before and after.
+	count := func() (n int64) {
+		if v, ok := torrent.Get(messagesWrittenOfTypeKeys[pp.Choke]).(*expvar.Int); ok {
+			n = v.Value()
+		}
+		return
+	}
+	before := count()
+	c.write(pp.Message{Type: pp.Choke})
+	qt.Check(t, qt.Equals(count()-before, int64(1)))
+}

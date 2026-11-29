@@ -8,6 +8,7 @@ import (
 	"math"
 	"net"
 	"net/netip"
+	"strconv"
 	"testing"
 	"time"
 
@@ -101,6 +102,14 @@ func TestRequestedChunkLengthKeyBounded(t *testing.T) {
 	qt.Check(t, qt.Equals(requestedChunkLengthKey(1<<14), "16384"))
 	qt.Check(t, qt.Equals(requestedChunkLengthKey(1<<14+1), "other"))
 	qt.Check(t, qt.Equals(requestedChunkLengthKey(0), "other"))
+	// Every power of two keeps the formatted length as its own key, and a value just below one doesn't.
+	for i := range 32 {
+		l := pp.Integer(1) << i
+		qt.Check(t, qt.Equals(requestedChunkLengthKey(l), strconv.FormatUint(uint64(l), 10)))
+		if i > 1 {
+			qt.Check(t, qt.Equals(requestedChunkLengthKey(l-1), "other"))
+		}
+	}
 }
 
 // Peers can repeat the extended handshake with new extension names each time.

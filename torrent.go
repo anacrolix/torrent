@@ -97,6 +97,9 @@ type Torrent struct {
 
 	pieces []pieceState
 
+	// The infohash handle for pieceRequestOrderKey, remade when the infohash changes.
+	pieceRequestOrderInfoHash g.Option[unique.Handle[metainfo.Hash]]
+
 	// The order pieces are requested if there's no stronger reason like availability or priority.
 	pieceRequestOrder []int
 	// Values are the piece indices that changed.Ø
@@ -580,8 +583,12 @@ func (t *Torrent) setInfo(info *metainfo.Info) error {
 }
 
 func (t *Torrent) pieceRequestOrderKey(i int) request_strategy.PieceRequestOrderKey {
+	ih := t.canonicalShortInfohash()
+	if !t.pieceRequestOrderInfoHash.Ok || t.pieceRequestOrderInfoHash.Value.Value() != *ih {
+		t.pieceRequestOrderInfoHash.Set(unique.Make(*ih))
+	}
 	return request_strategy.PieceRequestOrderKey{
-		InfoHash: unique.Make(*t.canonicalShortInfohash()),
+		InfoHash: t.pieceRequestOrderInfoHash.Value,
 		Index:    i,
 	}
 }

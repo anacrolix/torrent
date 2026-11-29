@@ -21,7 +21,8 @@ BitTorrent features implemented include:
   - HTTP and UDP tracker clients and servers
   - Tracker scraping
   - Upload and download rate limiting
-  - FUSE filesystem (torrentfs)
+  - FUSE-library-agnostic filesystem view (package fs, with FUSE backends
+    in separate modules)
   - BEPs:
   - 3: Basic BitTorrent protocol
   - 4: Known Number of Peers
@@ -32,6 +33,7 @@ BitTorrent features implemented include:
   - 10: Extension protocol
   - 11: PEX
   - 12: Multitracker metadata extension
+  - 14: Local Service Discovery
   - 15: UDP Tracker Protocol
   - 19: WebSeed (HTTP/FTP Seeding)
   - 20: Peer ID convention ("-GTnnnn-")

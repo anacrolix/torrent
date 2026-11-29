@@ -63,6 +63,7 @@ connections is unaffected.
 
 There are several web-frontends, sites, Android clients, storage backends and supporting services among the known public projects:
 
+ * [confluence](https://github.com/anacrolix/confluence): torrent client as a HTTP service <!-- Well of course I know him... He's me --> <!-- 266 stars -->
  * [Gopeed](https://github.com/GopeedLab/gopeed): Gopeed (full name Go Speed), a high-speed downloader developed by Golang + Flutter, supports (HTTP, BitTorrent, Magnet) protocol, and supports all platforms. <!-- 28.1k stars -->
  * [Mangayomi](https://github.com/kodjodevf/mangayomi): Cross-platform app that allows users to read manga and stream anime from a variety of sources including BitTorrent. <!-- 4.6k stars -->
  * [bitmagnet](https://github.com/bitmagnet-io/bitmagnet): A self-hosted BitTorrent indexer, DHT crawler, content classifier and torrent search engine with web UI, GraphQL API and Servarr stack integration. <!-- 4.5k stars -->
@@ -72,7 +73,6 @@ There are several web-frontends, sites, Android clients, storage backends and su
  * [distribyted](https://github.com/distribyted/distribyted): Distribyted is an alternative torrent client. It can expose torrent files as a standard FUSE, webDAV or HTTP endpoint and download them on demand, allowing random reads using a fixed amount of disk space. <!-- 1.1k stars -->
  * [mabel](https://github.com/smmr-software/mabel): Fancy BitTorrent client for the terminal <!-- 439 stars -->
  * [Toru](https://github.com/sweetbbak/toru): Stream anime from the terminal! <!-- 387 stars -->
- * [confluence](https://github.com/anacrolix/confluence): torrent client as a HTTP service <!-- Well of course I know him... He's me --> <!-- 266 stars -->
  * [hTorrent](https://github.com/pojntfx/htorrent): HTTP to BitTorrent gateway with seeking support. <!-- 168 stars -->
  * [CortexFoundation/torrentfs](https://github.com/CortexFoundation/torrentfs): Independent HTTP service for file seeding and P2P file system of cortex full node <!-- 69 stars -->
  * [Go-PeersToHTTP](https://github.com/WinPooh32/peerstohttp): Simple torrent proxy to http stream controlled over REST-like api <!-- 51 stars -->

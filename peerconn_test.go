@@ -174,8 +174,9 @@ func BenchmarkConnectionMainReadLoop(b *testing.B) {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		cl.lock()
+		t.lockDomain()
 		err := cn.mainReadLoop()
+		t.unlockDomain()
 		if errors.Is(err, io.EOF) {
 			err = nil
 		}
@@ -228,9 +229,12 @@ func TestPeerConnRejectsUnsolicitedHashes(t *testing.T) {
 	knownRoot[0] = 1
 	cl := &Client{}
 	cl._mu.client = cl
+	cl.unlockHandlers.init()
+	cl._mu.unlockHandlers = &cl.unlockHandlers
 	cl.slogger = slog.Default()
 	tor := &Torrent{
 		cl:        cl,
+		domain:    cl.newLockDomain(),
 		chunkSize: defaultChunkSize,
 		files: &[]*File{{
 			piecesRoot: g.Some(knownRoot),
@@ -253,9 +257,9 @@ func TestPeerConnRejectsUnsolicitedHashes(t *testing.T) {
 		r:         bytes.NewReader(msgBuf.Bytes()),
 	}
 
-	cl.lock()
+	cn.t.lockDomain()
 	err := cn.mainReadLoop()
-	cl.unlock()
+	cn.t.unlockDomain()
 	qt.Assert(t, qt.IsNotNil(err))
 	qt.Assert(t, qt.StringContains(err.Error(), "unsolicited hashes message"))
 }
@@ -668,8 +672,8 @@ func TestServePeerRequestTorrentClosedStorageReadFails(t *testing.T) {
 	// Simulate the torrent being dropped while the connection is still active.
 	tor.Drop()
 
-	cl.lock()
-	defer cl.unlock()
+	pc.locker().Lock()
+	defer pc.locker().Unlock()
 	pc.servePeerRequest(req)
 
 	qt.Check(t, qt.IsFalse(pc.unreadPeerRequest(req)))
@@ -819,8 +823,8 @@ func BenchmarkServePeerRequests(b *testing.B) {
 	req := Request{ChunkSpec: ChunkSpec{Length: defaultChunkSize}}
 	b.SetBytes(int64(req.Length))
 	b.ReportAllocs()
-	cl.lock()
-	defer cl.unlock()
+	cn.locker().Lock()
+	defer cn.locker().Unlock()
 	for i := range b.N {
 		req.Begin = pp.Integer(i%64) * defaultChunkSize
 		qt.Assert(b, qt.IsNil(cn.onReadRequest(req, false)))

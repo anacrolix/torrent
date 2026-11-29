@@ -20,7 +20,7 @@ import (
 // every Torrent shares a Client. With "client-per-torrent" each Torrent has its own Client, which
 // bounds what per-Torrent locking can gain.
 // "shared-capacity" is one Client whose Torrents share an (uncapped) storage capacity, and so a
-// request order.
+// request order and a lock domain.
 func BenchmarkContentionTorrents(b *testing.B) {
 	for _, kind := range []string{"piece", "have"} {
 		for _, layout := range []string{"one-client", "client-per-torrent", "shared-capacity"} {
@@ -117,9 +117,9 @@ func benchContentionTorrents(b *testing.B, kind string, shareClient, shareCapaci
 	errs := make(chan error, numTorrents)
 	for _, bt := range torrents {
 		go func() {
-			bt.cl.lock()
+			bt.t.lockDomain()
 			err := bt.cn.mainReadLoop()
-			bt.cl.unlock()
+			bt.t.unlockDomain()
 			if errors.Is(err, io.EOF) {
 				err = nil
 			}
@@ -131,12 +131,12 @@ func benchContentionTorrents(b *testing.B, kind string, shareClient, shareCapaci
 		var wg sync.WaitGroup
 		for _, bt := range torrents {
 			if isPiece {
-				bt.cl.lock()
+				bt.t.lockDomain()
 				bt.t.pendAllChunkSpecs(0)
 				for ri := bt.t.pieceRequestIndexBegin(0); ri < bt.t.pieceRequestIndexBegin(1); ri++ {
 					bt.cn.wireState.ExpectChunk(bt.t.requestIndexToRequest(ri))
 				}
-				bt.cl.unlock()
+				bt.t.unlockDomain()
 				bt.ts.allChunksWritten.Add(chunksPerPiece)
 			}
 			wg.Go(func() {

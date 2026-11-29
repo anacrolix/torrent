@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"testing"
@@ -389,4 +390,27 @@ func TestVerifyDataWaitsForCompletionToBeRecorded(t *testing.T) {
 	qt.Assert(t, qt.IsNil(<-verified))
 	qt.Check(t, qt.Equals(tt.BytesCompleted(), tt.Length()))
 	qt.Check(t, qt.IsTrue(tt.Complete().Bool()))
+}
+
+func TestKnownSwarmRace(t *testing.T) {
+	cl, err := NewClient(TestingConfig(t))
+	qt.Assert(t, qt.IsNil(err))
+	defer cl.Close()
+	tt, _ := cl.AddTorrentInfoHash([20]byte{1})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := range 2000 {
+			addr := netip.AddrPortFrom(netip.AddrFrom4([4]byte{10, 0, byte(i >> 8), byte(i)}), 6881)
+			tt.AddPeers([]PeerInfo{{Addr: addr}})
+		}
+	}()
+	for {
+		select {
+		case <-done:
+			return
+		default:
+			tt.KnownSwarm()
+		}
+	}
 }

@@ -390,3 +390,114 @@ func TestVerifyDataWaitsForCompletionToBeRecorded(t *testing.T) {
 	qt.Check(t, qt.Equals(tt.BytesCompleted(), tt.Length()))
 	qt.Check(t, qt.IsTrue(tt.Complete().Bool()))
 }
+
+func TestIssue1268UpdateCompletionInvariant(t *testing.T) {
+	const pieceLength = 16384
+	info := metainfo.Info{
+		Name:        "issue1268",
+		Length:      pieceLength,
+		PieceLength: pieceLength,
+		Pieces:      make([]byte, 20),
+	}
+	infoBytes, err := bencode.Marshal(info)
+	qt.Assert(t, qt.IsNil(err))
+	mi := &metainfo.MetaInfo{InfoBytes: infoBytes}
+	ih := mi.HashInfoBytes()
+
+	l, err := net.Listen("tcp4", "127.0.0.1:0")
+	qt.Assert(t, qt.IsNil(err))
+	t.Cleanup(func() { _ = l.Close() })
+
+	accepted := make(chan net.Conn, 1)
+	go func() {
+		conn, err := l.Accept()
+		if err != nil {
+			return
+		}
+		_, err = pp.Handshake(context.Background(), conn, &ih, [20]byte{1}, pp.NewPeerExtensionBytes(pp.ExtensionBitFast))
+		if err != nil {
+			_ = conn.Close()
+			return
+		}
+		_, _ = conn.Write(pp.Message{Type: pp.HaveAll}.MustMarshalBinary())
+		go func() { _, _ = io.Copy(io.Discard, conn) }()
+		accepted <- conn
+	}()
+
+	storageDir := t.TempDir()
+	pc := storage.NewMapPieceCompletion()
+	st := storage.NewFileOpts(storage.NewFileClientOpts{
+		ClientBaseDir:   storageDir,
+		PieceCompletion: pc,
+		UsePartFiles:    g.Some(false),
+	})
+	defer st.Close()
+
+	var tt *Torrent
+	disconnected := make(chan struct{}, 1)
+	cfg := TestingConfig(t)
+	cfg.DisableUTP = true
+	cfg.DisableIPv6 = true
+	cfg.KeepAliveTimeout = time.Minute
+	cfg.HeaderObfuscationPolicy = HeaderObfuscationPolicy{Preferred: false, RequirePreferred: true}
+	cfg.DropMutuallyCompletePeers = true
+	cfg.DefaultStorage = st
+	cfg.Callbacks.StatusUpdated = append(cfg.Callbacks.StatusUpdated, func(e StatusUpdatedEvent) {
+		if e.Event == PeerDisconnected && tt != nil {
+			tt.assertPendingPiecesMatchRequestOrder()
+			select {
+			case disconnected <- struct{}{}:
+			default:
+			}
+		}
+	})
+
+	cl, err := NewClient(cfg)
+	qt.Assert(t, qt.IsNil(err))
+	defer cl.Close()
+
+	tt, err = cl.AddTorrent(mi)
+	qt.Assert(t, qt.IsNil(err))
+	<-tt.GotInfo()
+	tt.Piece(0).SetPriority(PiecePriorityNormal)
+	tt.AddPeers([]PeerInfo{{Addr: l.Addr(), Trusted: true}})
+
+	var peerConn net.Conn
+	select {
+	case peerConn = <-accepted:
+		t.Cleanup(func() { _ = peerConn.Close() })
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for peer handshake")
+	}
+
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		cl.rLock()
+		var hasAll bool
+		for c := range tt.conns {
+			all, known := c.peerHasAllPieces()
+			if all && known {
+				hasAll = true
+				break
+			}
+		}
+		cl.rUnlock()
+		if hasAll {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("timed out waiting for peer HaveAll")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	qt.Assert(t, qt.IsNil(os.WriteFile(filepath.Join(storageDir, "issue1268"), make([]byte, pieceLength), 0o600)))
+	qt.Assert(t, qt.IsNil(pc.Set(metainfo.PieceKey{InfoHash: ih, Index: 0}, g.Some(true))))
+	tt.Piece(0).UpdateCompletion()
+
+	select {
+	case <-disconnected:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for mutually complete peer disconnect")
+	}
+}

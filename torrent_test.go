@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+	"unique"
 
 	g "github.com/anacrolix/generics"
 	"github.com/anacrolix/missinggo/v2"
@@ -389,4 +390,17 @@ func TestVerifyDataWaitsForCompletionToBeRecorded(t *testing.T) {
 	qt.Assert(t, qt.IsNil(<-verified))
 	qt.Check(t, qt.Equals(tt.BytesCompleted(), tt.Length()))
 	qt.Check(t, qt.IsTrue(tt.Complete().Bool()))
+}
+
+// The piece request order key carries the torrent's current infohash, also after it changes, as it
+// does when a torrent added by its v2 short hash gets its v1 hash.
+func TestPieceRequestOrderKeyInfohash(t *testing.T) {
+	cl := newTestingClient(t)
+	cl.lock()
+	defer cl.unlock()
+	tor := cl.newTorrentForTesting()
+	qt.Check(t, qt.Equals(tor.pieceRequestOrderKey(0).InfoHash, unique.Make(testingTorrentInfoHash)))
+	newHash := metainfo.Hash{2}
+	tor.infoHash.Set(newHash)
+	qt.Check(t, qt.Equals(tor.pieceRequestOrderKey(1).InfoHash, unique.Make(newHash)))
 }

@@ -87,6 +87,8 @@ Changes:
   for seconds with many trackers (#1139, `2b1ad234`, #1273, `7ed5d797`, thanks to @Finomosec)
 - Smaller binaries: `indexed` no longer uses go-cmp outside tests (#1253, `6039ccd6`). Thanks to
   @AskAlexSharov
+- Require tagged releases of anacrolix/multiless v0.5.0 and anacrolix/generics v0.3.0 instead of
+  untagged commits, and anacrolix/missinggo/v2 v2.13.0
 - Internal: message-derived peer state moved to `internal/peer-wire`; `PeerRequests` is an alias
   of an ordered bitmap; multiless `Compare`/`Then` (#1258, #1278, #1269, #1270)
 - CI and docs: GitHub Releases are created from pushed version tags; test go.mod's Go version and

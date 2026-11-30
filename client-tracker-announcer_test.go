@@ -11,6 +11,7 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+	"weak"
 
 	g "github.com/anacrolix/generics"
 	"github.com/anacrolix/missinggo/v2/panicif"
@@ -238,4 +239,41 @@ func TestReAddForcesFreshStartedAnnounce(t *testing.T) {
 	state := d.announceStates[key]
 	qt.Assert(t, qt.IsFalse(state.sentCompleted))
 	qt.Assert(t, qt.IsNil(state.Err))
+}
+
+// A key with nothing left to announce (zero When) must not linger: it is overdue forever, sorts
+// ahead of live keys, and its zero time turns the dispatcher timer off. See #1257.
+func TestUpdateTorrentInputForgetsDormantKey(t *testing.T) {
+	cl := &Client{
+		config:              &ClientConfig{TorrentPeersLowWater: 50},
+		torrents:            make(map[*Torrent]struct{}),
+		torrentsByShortHash: make(map[shortInfohash]*Torrent),
+	}
+	tor := &Torrent{cl: cl}
+	var key torrentTrackerAnnouncerKey
+	key.ShortInfohash[0] = 1
+	key.url = trackerAnnouncerKey("http://tracker.example/announce")
+	tor.regularTrackerAnnounceState = map[torrentTrackerAnnouncerKey]*announceState{}
+
+	d := regularTrackerAnnounceDispatcher{torrentClient: cl, logger: slog.Default()}
+	d.initTables()
+	d.initTimerNoop()
+	u, err := url.Parse(string(key.url))
+	qt.Assert(t, qt.IsNil(err))
+	d.initTrackerClient(u, key.url, cl.config, slog.Default())
+	// The torrent was dropped (not in torrentsByShortHash) and the last announce failed, so there
+	// is nothing left to do for the key.
+	state := &announceState{Err: errors.New("failed")}
+	d.announceStates = map[torrentTrackerAnnouncerKey]*announceState{key: state}
+	d.torrentForAnnounceRequests = map[shortInfohash]weak.Pointer[Torrent]{key.ShortInfohash: weak.Make(tor)}
+	tor.regularTrackerAnnounceState[key] = state
+	panicif.False(d.announceData.Create(key, nextAnnounceInput{
+		nextAnnounceStateInput: nextAnnounceStateInput{When: time.Now().Add(time.Hour)},
+	}))
+
+	d.updateTorrentInput(tor)
+
+	qt.Check(t, qt.IsFalse(d.announceData.ContainsKey(key)))
+	qt.Check(t, qt.HasLen(d.announceStates, 0))
+	qt.Check(t, qt.HasLen(d.torrentForAnnounceRequests, 0))
 }

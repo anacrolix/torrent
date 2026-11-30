@@ -636,12 +636,27 @@ func (me *regularTrackerAnnounceDispatcher) finishedAnnounce(key torrentTrackerA
 	me.updateTimer()
 }
 
+// Forgets everything held for a key that has nothing left to announce. A zero When sorts as
+// overdue forever, so a lingering record would head the queue and stop the timer for every other
+// key.
+func (me *regularTrackerAnnounceDispatcher) forgetKey(key torrentTrackerAnnouncerKey) {
+	me.announceData.Delete(key)
+	delete(me.announceStates, key)
+	for k := range me.announceStates {
+		if k.ShortInfohash == key.ShortInfohash {
+			return
+		}
+	}
+	if me.torrentFromShortInfohash(key.ShortInfohash) == nil {
+		delete(me.torrentForAnnounceRequests, key.ShortInfohash)
+	}
+}
+
 func (me *regularTrackerAnnounceDispatcher) syncAnnounceState(key torrentTrackerAnnouncerKey) {
 	input := me.makeAnnounceStateInput(key)
 
 	if input.When.IsZero() {
-		me.announceData.Delete(key)
-		delete(me.announceStates, key)
+		me.forgetKey(key)
 		return
 	}
 
@@ -675,6 +690,9 @@ func (me *regularTrackerAnnounceDispatcher) updateTorrentInput(t *Torrent) {
 			},
 		)
 		panicif.False(res.Exists)
+		if cur, _ := me.announceData.Get(key); cur.When.IsZero() && !cur.active {
+			me.forgetKey(key)
+		}
 	}
 }
 

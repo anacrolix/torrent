@@ -3632,7 +3632,11 @@ func (t *Torrent) requestingPeer(r RequestIndex) (ret *PeerConn) {
 		return nil
 	}
 	ret = state.peer.Value()
-	panicif.Nil(ret)
+	if ret == nil {
+		// Don't use panicif.Nil: it panics with the nil *PeerConn, and printing that calls
+		// PeerConn.String on a nil receiver, which hides this panic behind a segfault.
+		panic(fmt.Sprintf("peer requesting %v was garbage collected without undoing its request", r))
+	}
 	return
 }
 

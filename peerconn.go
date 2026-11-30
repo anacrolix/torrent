@@ -754,7 +754,12 @@ func (c *PeerConn) onReadRequest(r Request, startFetch bool) error {
 		requestsReceivedForMissingPieces.Add(1)
 		return fmt.Errorf("peer requested piece we don't have: %v", r.Index.Int())
 	}
-	pieceLength := c.t.pieceLength(pieceIndex(r.Index))
+	// In v2 and hybrid torrents peers see a file's last piece padded with zeros to the piece length
+	// (BEP 47), so a request can run up to the piece length.
+	pieceLength := pp.Integer(c.t.info.PieceLength)
+	if !c.t.info.FilesArePieceAligned() {
+		pieceLength = c.t.pieceLength(pieceIndex(r.Index))
+	}
 	// Check this after we know we have the piece, so that the piece length will be known.
 	if chunkOverflowsPiece(r.ChunkSpec, pieceLength) {
 		torrent.Add("bad requests received", 1)
@@ -951,8 +956,11 @@ func (c *PeerConn) releasePeerRequestData(prd peerRequestData) {
 
 func (c *PeerConn) readPeerRequestData(r Request) (prd peerRequestData, err error) {
 	prd = c.getPeerRequestData(r.Length.Int())
-	b := prd.buf
 	p := c.t.info.Piece(int(r.Index))
+	// Past the piece's data is the zero padding of v2 and hybrid torrents, see onReadRequest.
+	dataEnd := c.t.pieceLength(pieceIndex(r.Index)).Int()
+	b := prd.buf[:min(len(prd.buf), max(0, dataEnd-r.Begin.Int()))]
+	clear(prd.buf[len(b):])
 	n, err := c.t.readAt(b, p.Offset()+int64(r.Begin))
 	if n == len(b) {
 		if errors.Is(err, io.EOF) {

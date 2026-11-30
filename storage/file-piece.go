@@ -60,8 +60,18 @@ func (me *filePieceImpl) extent() segments.Extent {
 	}
 }
 
+// The extents of the piece in files that are stored. Padding files aren't.
 func (me *filePieceImpl) fileExtents() iter.Seq2[int, segments.Extent] {
-	return me.t.segmentLocater.LocateIter(me.extent())
+	return func(yield func(int, segments.Extent) bool) {
+		for i, e := range me.t.segmentLocater.LocateIter(me.extent()) {
+			if me.t.isPadding(i) {
+				continue
+			}
+			if !yield(i, e) {
+				return
+			}
+		}
+	}
 }
 
 func (me *filePieceImpl) pieceFiles() iter.Seq[file] {
@@ -111,7 +121,7 @@ func (me *filePieceImpl) iterFileSegments() iter.Seq2[int, segments.Extent] {
 
 // Reports whether a file of the piece is missing or too short to hold its part of it.
 func (me *filePieceImpl) dataMissing() bool {
-	for i, extent := range me.iterFileSegments() {
+	for i, extent := range me.fileExtents() {
 		if extent.Length == 0 {
 			continue
 		}
@@ -136,7 +146,7 @@ func (me *filePieceImpl) dataMissing() bool {
 func (me *filePieceImpl) checkCompleteFileSizes() (c Completion) {
 	c.Complete = true
 	c.Ok = true
-	for i, extent := range me.iterFileSegments() {
+	for i, extent := range me.fileExtents() {
 		file := me.t.file(i)
 		file.mu.RLock()
 		s, err := os.Stat(file.safeOsPath)
@@ -307,15 +317,6 @@ func (me *filePieceImpl) promotePartFile(f file) (err error) {
 	defer f.mu.Unlock()
 	f.race++
 	renamed, err := me.exclRenameIfExists(f.partFilePath(), f.safeOsPath)
-	if errors.Is(err, fs.ErrExist) && isPaddingFile(f.FileInfo) {
-		// Padding files of the same length can share a path, and another one got there first. It
-		// holds the same zeroes, so the part file isn't needed.
-		err = os.Remove(f.partFilePath())
-		if errors.Is(err, fs.ErrNotExist) {
-			err = nil
-		}
-		return
-	}
 	if err != nil {
 		return
 	}
@@ -432,6 +433,9 @@ func (me *limitWriter) Write(p []byte) (n int, err error) {
 func (me *filePieceImpl) writeFileTo(w io.Writer, fileIndex int, extent segments.Extent) (written int64, err error) {
 	if extent.Length == 0 {
 		return
+	}
+	if me.t.isPadding(fileIndex) {
+		return zeroio.WriteZeroes(w, extent.Length)
 	}
 	file := me.t.file(fileIndex)
 	// Do we want io.WriterTo here, or are we happy to let that be type asserted in io.CopyN?

@@ -499,3 +499,40 @@ func TestDecodeBigIntLengthLimit(t *testing.T) {
 	}
 	qt.Assert(t, qt.ErrorAs(Unmarshal([]byte("d1:b"+overLimit+"e"), &s), &se))
 }
+
+// Dict keys, integers and string lengths come from the input, and can be as long as a string is
+// allowed to be. Errors only quote the start of them, so they don't grow with the input.
+func TestDecodeErrorInputLength(t *testing.T) {
+	const n = 1 << 20
+	// A key of n bytes, starting with first.
+	key := func(first string) string {
+		return fmt.Sprintf("%d:%s%s", n, first, strings.Repeat("\x00", n-1))
+	}
+	longNumber := "1" + strings.Repeat("0", n)
+	for name, tc := range map[string]struct {
+		input string
+		into  any
+	}{
+		"MapValueType": {"d1:md" + key("a") + "i0eee", new(struct {
+			M map[string]string `bencode:"m"`
+		})},
+		"MapMissingValue":         {"d" + key("a") + "e", new(map[string]string)},
+		"StructUnknownKeyMissing": {"d" + key("a") + "e", new(struct{})},
+		"InterfaceMissingValue":   {"d" + key("a") + "e", new(any)},
+		"InterfaceUnsortedKeys":   {"d" + key("b") + "0:" + key("a") + "0:e", new(any)},
+		"IntRange":                {"d1:Ai" + longNumber + "ee", new(struct{ A int64 })},
+		"UintRange":               {"i" + longNumber + "e", new(uint64)},
+		"InterfaceIntSyntax":      {"i1" + strings.Repeat("x", n) + "e", new(any)},
+		"StringLengthRange":       {longNumber + ":", new(string)},
+		"InterfaceStringLength":   {longNumber + ":", new(any)},
+		"UnmarshalerStringLength": {longNumber + ":", new(Bytes)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := Unmarshal([]byte(tc.input), tc.into)
+			qt.Assert(t, qt.IsNotNil(err))
+			msg := err.Error()
+			qt.Check(t, qt.IsTrue(len(msg) < 1024), qt.Commentf("error is %v bytes", len(msg)))
+			qt.Check(t, qt.StringContains(msg, "..."))
+		})
+	}
+}

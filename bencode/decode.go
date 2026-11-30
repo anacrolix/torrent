@@ -158,8 +158,38 @@ func (d *Decoder) readUntil(sep byte) {
 	}
 }
 
+// The most bytes of input that an error quotes. Errors are wrapped once per enclosing dict (copying
+// the message each time), logged, and sometimes kept by callers, so their size must not grow with
+// the input, which can contain strings and numbers as long as MaxStrLen.
+const maxErrorInputLen = 64
+
+// Quotes input for an error message, keeping no more than maxErrorInputLen bytes of it.
+func quoteInput[T string | []byte](s T) string {
+	if len(s) <= maxErrorInputLen {
+		return strconv.Quote(string(s))
+	}
+	return fmt.Sprintf("%q... (%v bytes)", s[:maxErrorInputLen], len(s))
+}
+
+// Quotes a map key for an error message. See quoteInput.
+func quoteMapKey(v reflect.Value) string {
+	if v.Kind() == reflect.String {
+		return quoteInput(v.String())
+	}
+	// The precision limits how much of a string or byte array is quoted.
+	return fmt.Sprintf("%.*q", maxErrorInputLen, v)
+}
+
 func checkForIntParseError(err error, offset int64) {
 	if err != nil {
+		// strconv puts the whole number in its error, and the number has no length limit.
+		if ne, ok := err.(*strconv.NumError); ok && len(ne.Num) > maxErrorInputLen {
+			err = &strconv.NumError{
+				Func: ne.Func,
+				Num:  ne.Num[:maxErrorInputLen] + "...",
+				Err:  ne.Err,
+			}
+		}
 		panic(&SyntaxError{
 			Offset: offset,
 			What:   err,
@@ -435,10 +465,10 @@ func (d *Decoder) parseDictMap(v reflect.Value) error {
 		setValue := reflect.New(mapType.Elem()).Elem()
 		ok, err = d.parseValue(setValue)
 		if err != nil {
-			return fmt.Errorf("parsing value for key %q: %w", keyValue, err)
+			return fmt.Errorf("parsing value for key %s: %w", quoteMapKey(keyValue), err)
 		}
 		if !ok {
-			return fmt.Errorf("missing value for key %q", keyValue)
+			return fmt.Errorf("missing value for key %s", quoteMapKey(keyValue))
 		}
 		if v.IsNil() {
 			v.Set(reflect.MakeMap(mapType))
@@ -496,7 +526,7 @@ func (d *Decoder) parseDictStruct(v reflect.Value) error {
 			// be for an interface{}.
 			if_, _ := d.parseValueInterface()
 			if if_ == nil {
-				return fmt.Errorf("error parsing value for key %q", key)
+				return fmt.Errorf("error parsing value for key %s", quoteInput(key))
 			}
 			continue
 		}
@@ -861,12 +891,12 @@ func (d *Decoder) parseDictInterface() interface{} {
 			})
 		}
 		if lastKeyOk && key <= lastKey {
-			d.throwSyntaxError(start, fmt.Errorf("dict keys unsorted: %q <= %q", key, lastKey))
+			d.throwSyntaxError(start, fmt.Errorf("dict keys unsorted: %s <= %s", quoteInput(key), quoteInput(lastKey)))
 		}
 		start = d.Offset
 		valuei, ok := d.parseValueInterface()
 		if !ok {
-			d.throwSyntaxError(start, fmt.Errorf("dict elem missing value [key=%v]", key))
+			d.throwSyntaxError(start, fmt.Errorf("dict elem missing value [key=%s]", quoteInput(key)))
 		}
 
 		lastKey = key

@@ -11,6 +11,11 @@ func ValidatePieceLayers(
 	fileTree *FileTree,
 	pieceLength int64,
 ) (err error) {
+	// Same limits as the client's validateInfo. HashForPiecePad allocates one hash per block, and
+	// merkle.Root panics on a piece length that is not a power of two.
+	if pieceLength < merkle.BlockSize || pieceLength > 1<<30 || pieceLength&(pieceLength-1) != 0 {
+		return fmt.Errorf("invalid v2 piece length %v", pieceLength)
+	}
 	fileTree.Walk(nil, func(path []string, ft *FileTree) {
 		if err != nil {
 			return

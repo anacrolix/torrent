@@ -16,7 +16,7 @@ require (
 	github.com/anacrolix/log v0.17.1-0.20251118025802-918f1157b7bb
 	github.com/anacrolix/missinggo/v2 v2.13.0
 	github.com/anacrolix/multiless v0.5.0
-	github.com/anacrolix/possum/go v0.4.1-0.20250821022006-9d91a37b5d3d
+	github.com/anacrolix/possum/go v0.5.0
 	github.com/anacrolix/squirrel v0.6.4
 	github.com/anacrolix/sync v0.5.5-0.20251119100342-d78dd1f686f1
 	github.com/anacrolix/tagflag v1.4.0

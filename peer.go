@@ -59,12 +59,16 @@ func (p *PeerConn) Torrent() *Torrent {
 	return p.t
 }
 
-func (cn *PeerConn) locker() *lockWithDeferreds {
-	// The Torrent isn't known until the handshake names it. Tests build conns with only a Torrent.
+// Locks the PeerConn's Torrent in domain mode. See lockDomain. Before the handshake names a
+// Torrent, this is exclusive mode on the Client. Callers that might span the Torrent being set
+// should keep the returned locker for the Unlock.
+func (cn *PeerConn) locker() torrentLocker {
+	// Tests build conns with only a Torrent.
+	cl := cn.cl
 	if cn.t != nil {
-		return cn.t.cl.locker()
+		cl = cn.t.cl
 	}
-	return cn.cl.locker()
+	return torrentLocker{cl: cl, t: cn.t, exclusive: cn.t == nil}
 }
 
 // The best guess at number of pieces in the torrent for this peer.
@@ -97,8 +101,9 @@ func eventAgeString(t time.Time) string {
 
 // Deprecated: Use Peer.Stats.
 func (p *PeerConn) DownloadRate() float64 {
-	p.locker().RLock()
-	defer p.locker().RUnlock()
+	l := p.locker()
+	l.RLock()
+	defer l.RUnlock()
 	return p.downloadRate()
 }
 

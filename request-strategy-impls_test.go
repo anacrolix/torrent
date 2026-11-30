@@ -2,6 +2,7 @@ package torrent
 
 import (
 	"context"
+	"runtime"
 	"testing"
 	"weak"
 
@@ -120,6 +121,9 @@ func TestRequestCandidateLimitSkipsRequestsHeldByOtherPeers(t *testing.T) {
 	for _, req := range desired.Requests.requestIndexes {
 		qt.Check(t, qt.IsTrue(req >= RequestIndex(limit)), qt.Commentf("request %v is already held", req))
 	}
+	// Torrent.requestState only holds weak pointers to peers. Nothing else in this test retains
+	// holdingPeer, so without this the GC can collect it before getDesiredRequestState runs.
+	runtime.KeepAlive(holdingPeer)
 }
 
 func BenchmarkRequestStrategy(b *testing.B) {

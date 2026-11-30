@@ -227,14 +227,21 @@ func (t *Torrent) initFiles() {
 	info := t.info
 	var offset int64
 	t.files = new([]*File)
-	for _, fi := range t.info.UpvertedFiles() {
+	for fi := range t.info.UpvertedFilesIter() {
+		path := strings.Join(append([]string{info.BestName()}, fi.BestPath()...), "/")
+		displayPath := fi.DisplayPath(info)
+		// The display path is usually the end of the path. Share its bytes rather than keep the
+		// path twice.
+		if strings.HasSuffix(path, displayPath) {
+			displayPath = path[len(path)-len(displayPath):]
+		}
 		*t.files = append(*t.files, &File{
 			t,
-			strings.Join(append([]string{info.BestName()}, fi.BestPath()...), "/"),
+			path,
 			offset,
 			fi.Length,
 			fi,
-			fi.DisplayPath(info),
+			displayPath,
 			PiecePriorityNone,
 			fi.PiecesRoot,
 		})

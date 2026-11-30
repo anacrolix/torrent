@@ -552,7 +552,7 @@ func pieceFirstFileIndex(pieceOffset int64, files []*File, from int) int {
 
 func (t *Torrent) cacheLength() {
 	var l int64
-	for _, f := range t.info.UpvertedFiles() {
+	for f := range t.info.UpvertedFilesIter() {
 		l += f.Length
 	}
 	t._length = g.Some(l)

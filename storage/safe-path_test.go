@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/go-quicktest/qt"
@@ -43,6 +44,30 @@ func TestToSafeFilePath(t *testing.T) {
 				continue
 			}
 			t.Errorf("%q: expected error, got output %q", _case.input, actual)
+		}
+	}
+}
+
+// Paths that don't start with ".." but still aren't relative to the directory they're joined to.
+func TestToSafeFilePathNotLocal(t *testing.T) {
+	cases := [][]string{
+		// Replaces an empty base directory.
+		{filepath.FromSlash("/a"), "b"},
+	}
+	if runtime.GOOS == "windows" {
+		cases = append(cases,
+			// A volume name in front of ".." keeps it out of the first component.
+			[]string{"C:", "..", "..", "a"},
+			[]string{`C:..\..\a`},
+			[]string{"C:", "a"},
+			[]string{`C:\a`},
+			[]string{`\\host\share\a`},
+		)
+	}
+	for _, input := range cases {
+		actual, err := ToSafeFilePath(input...)
+		if err == nil {
+			t.Errorf("%q: expected error, got output %q", input, actual)
 		}
 	}
 }

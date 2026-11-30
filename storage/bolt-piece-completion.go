@@ -39,7 +39,7 @@ var (
 
 func NewBoltPieceCompletion(dir string) (ret PieceCompletion, err error) {
 	os.MkdirAll(dir, 0o750)
-	p := filepath.Join(dir, ".torrent.bolt.db")
+	p := filepath.Join(dir, boltPieceCompletionFileName)
 	db, err := bbolt.Open(p, 0o660, &bbolt.Options{
 		Timeout: time.Second,
 	})

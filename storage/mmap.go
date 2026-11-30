@@ -128,12 +128,25 @@ func mMapTorrent(md *metainfo.Info, location string) (mms *mmapSpan.MMapSpan, er
 			return
 		}
 		fileNames[i] = filepath.Join(location, safeName)
+		if isPieceCompletionFilePath(location, fileNames[i]) {
+			err = fmt.Errorf("file %q: path %q is reserved for piece completion", miFile.DisplayPath(md), fileNames[i])
+			return
+		}
 	}
 	err = checkTorrentFilePaths(location, fileNames, miFiles, false)
 	if err != nil {
 		return
 	}
+	err = checkTorrentFilesDistinct(fileNames, miFiles, false)
+	if err != nil {
+		return
+	}
 	for i, miFile := range miFiles {
+		if isPaddingFile(&miFile) {
+			// Not stored: see fileTorrentImpl.isPadding.
+			mMaps = append(mMaps, mmapSpan.Zeroes)
+			continue
+		}
 		var mm FileMapping
 		mm, err = mmapFile(fileNames[i], miFile.Length)
 		if err != nil {

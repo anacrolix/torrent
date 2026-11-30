@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/url"
 	stdsync "sync"
 	"time"
@@ -48,20 +49,29 @@ func (cl *Client) newClientWebtorrent() clientWebtorrent {
 		DialContext:                cl.config.TrackerDialContext,
 		callbacks:                  &cl.config.Callbacks,
 		OnConn: func(dc webtorrent.DataChannelConn, dcc webtorrent.DataChannelContext) {
-			cl.lock()
-			defer cl.unlock()
-			t, ok := cl.torrentsByShortHash[dcc.InfoHash]
-			if !ok {
-				cl.logger.WithDefaultLevel(log.Warning).Printf(
-					"got webrtc conn for unloaded torrent with infohash %x",
-					dcc.InfoHash,
-				)
-				dc.Close()
-				return
+			t, ok := cl.webRtcConnTorrent(dc, dcc.InfoHash)
+			if ok {
+				go t.onWebRtcConn(dc, dcc)
 			}
-			go t.onWebRtcConn(dc, dcc)
 		},
 	}}
+}
+
+// Returns the Torrent a WebRTC data channel from a websocket tracker is for. If the Client doesn't
+// have it, the data channel is closed. Must be called without any lock held.
+func (cl *Client) webRtcConnTorrent(dc io.Closer, infoHash [20]byte) (t *Torrent, ok bool) {
+	t, ok = cl.Torrent(infoHash)
+	if ok {
+		return
+	}
+	cl.logger.WithDefaultLevel(log.Warning).Printf(
+		"got webrtc conn for unloaded torrent with infohash %x",
+		infoHash,
+	)
+	// Closing tears down the PeerConnection, which waits for its SCTP read loop. The remote end
+	// decides how long that takes, so no Client lock may be held here.
+	dc.Close()
+	return
 }
 
 func (cl *Client) ICEServers() []webrtc.ICEServer {

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+	"unique"
 
 	g "github.com/anacrolix/generics"
 	"github.com/anacrolix/missinggo/v2"
@@ -153,7 +154,7 @@ func TestPieceHashFailed(t *testing.T) {
 	tt.cl.lock()
 	qt.Assert(t, qt.IsNil(tt.setInfoBytesLocked(mi.InfoBytes, nil)))
 	tt.cl.unlock()
-	tt.cl.lock()
+	tt.lockDomain()
 	tt.dirtyChunks.AddRange(
 		uint64(tt.pieceRequestIndexBegin(1)),
 		uint64(tt.pieceRequestIndexBegin(1)+3))
@@ -161,7 +162,7 @@ func TestPieceHashFailed(t *testing.T) {
 	tt.pieceHashed(1, false, nil)
 	// Dirty chunks should be cleared so we can try again.
 	qt.Assert(t, qt.IsFalse(tt.pieceAllDirty(1)))
-	tt.cl.unlock()
+	tt.unlockDomain()
 }
 
 // Check the behaviour of Torrent.Metainfo when metadata is not completed.
@@ -500,4 +501,17 @@ func TestIssue1268UpdateCompletionInvariant(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("timed out waiting for mutually complete peer disconnect")
 	}
+}
+
+// The piece request order key carries the torrent's current infohash, also after it changes, as it
+// does when a torrent added by its v2 short hash gets its v1 hash.
+func TestPieceRequestOrderKeyInfohash(t *testing.T) {
+	cl := newTestingClient(t)
+	cl.lock()
+	defer cl.unlock()
+	tor := cl.newTorrentForTesting()
+	qt.Check(t, qt.Equals(tor.pieceRequestOrderKey(0).InfoHash, unique.Make(testingTorrentInfoHash)))
+	newHash := metainfo.Hash{2}
+	tor.infoHash.Set(newHash)
+	qt.Check(t, qt.Equals(tor.pieceRequestOrderKey(1).InfoHash, unique.Make(newHash)))
 }

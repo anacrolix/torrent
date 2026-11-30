@@ -121,11 +121,14 @@ func (ft *FileTree) upvertedFilesInner(
 				}
 			}
 		} else {
+			// Siblings share path's array, so the file needs a copy of its own. One copy does for
+			// both fields: it's clipped, so appending to either can't write into the other.
+			path := slices.Clip(slices.Clone(path))
 			yield(FileInfo{
 				Length: ft.File.Length,
-				Path:   append([]string(nil), path...),
+				Path:   path,
 				// BEP 52 requires paths be UTF-8 if possible.
-				PathUtf8:      append([]string(nil), path...),
+				PathUtf8:      path,
 				PiecesRoot:    ft.PiecesRootAsByteArray(),
 				TorrentOffset: *offset,
 			})

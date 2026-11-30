@@ -134,10 +134,18 @@ func (fs *fileClientImpl) OpenTorrent(
 			err = fmt.Errorf("file %v: path %q is not sub path of %q", i, filePath, dir)
 			return
 		}
+		if isPieceCompletionFilePath(fs.opts.ClientBaseDir, filePath) {
+			err = fmt.Errorf("file %v: path %q is reserved for piece completion", i, filePath)
+			return
+		}
 		files[i].safeOsPath = filePath
 		filePaths[i] = filePath
 	}
 	err = checkTorrentFilePaths(dir, filePaths, metainfoFileInfos, fs.opts.partFiles())
+	if err != nil {
+		return
+	}
+	err = checkTorrentFilesDistinct(filePaths, metainfoFileInfos, fs.opts.partFiles())
 	if err != nil {
 		return
 	}

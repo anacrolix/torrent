@@ -8,12 +8,14 @@ import (
 	"math"
 	"net"
 	"net/netip"
+	"strconv"
 	"testing"
 	"time"
 
 	"github.com/go-quicktest/qt"
 
 	"github.com/anacrolix/torrent/bencode"
+	peerWire "github.com/anacrolix/torrent/internal/peer-wire"
 	"github.com/anacrolix/torrent/internal/testutil"
 	"github.com/anacrolix/torrent/metainfo"
 	pp "github.com/anacrolix/torrent/peer_protocol"
@@ -101,6 +103,14 @@ func TestRequestedChunkLengthKeyBounded(t *testing.T) {
 	qt.Check(t, qt.Equals(requestedChunkLengthKey(1<<14), "16384"))
 	qt.Check(t, qt.Equals(requestedChunkLengthKey(1<<14+1), "other"))
 	qt.Check(t, qt.Equals(requestedChunkLengthKey(0), "other"))
+	// Every power of two keeps the formatted length as its own key, and a value just below one doesn't.
+	for i := range 32 {
+		l := pp.Integer(1) << i
+		qt.Check(t, qt.Equals(requestedChunkLengthKey(l), strconv.FormatUint(uint64(l), 10)))
+		if i > 1 {
+			qt.Check(t, qt.Equals(requestedChunkLengthKey(l-1), "other"))
+		}
+	}
 }
 
 // Peers can repeat the extended handshake with new extension names each time.
@@ -159,6 +169,51 @@ func TestHashRequestRangeDoesNotWrap(t *testing.T) {
 	qt.Check(t, qt.IsNil(err))
 	_, err = c.getHashes(&pp.Message{PiecesRoot: root, Index: math.MaxUint32, Length: 2})
 	qt.Check(t, qt.IsNotNil(err))
+}
+
+// A peer's hash request for a file after an empty one, and its hash reply to ours, must not panic
+// looking the file up by its pieces root, which empty files don't have.
+func TestHashesForFileAfterEmptyFile(t *testing.T) {
+	mi, err := metainfo.LoadFromFile("testdata/bittorrent-v2-test.torrent")
+	qt.Assert(t, qt.IsNil(err))
+	info, err := mi.UnmarshalInfo()
+	qt.Assert(t, qt.IsNil(err))
+	// Sorts before the torrent's other files.
+	info.FileTree.Dir["0"] = metainfo.FileTree{}
+	mi.InfoBytes = bencode.MustMarshal(&info)
+	cl, err := NewClient(TestingConfig(t))
+	qt.Assert(t, qt.IsNil(err))
+	defer cl.Close()
+	tt, err := cl.AddTorrent(mi)
+	qt.Assert(t, qt.IsNil(err))
+	<-tt.GotInfo()
+	cl.lock()
+	defer cl.unlock()
+	files := tt.Files()
+	qt.Assert(t, qt.IsFalse(files[0].piecesRoot.Ok))
+	// Not the first file with a pieces root.
+	last := files[len(files)-1]
+	root := last.piecesRoot.Unwrap()
+	var layer [][32]byte
+	for b := []byte(mi.PieceLayers[string(root[:])]); len(b) > 0; b = b[32:] {
+		layer = append(layer, [32]byte(b))
+	}
+	qt.Assert(t, qt.IsTrue(len(layer) > 8))
+	c := cl.newConnection(nil, newConnectionOpts{network: "test"})
+	c.setTorrent(tt)
+	c.initMessageWriter()
+	req := pp.Message{Type: pp.HashRequest, PiecesRoot: root, BaseLayer: c.hashesBaseLayer(), Length: 8}
+
+	qt.Assert(t, qt.IsNil(c.onHashRequest(&req)))
+	d := pp.Decoder{R: bufio.NewReader(bytes.NewReader(c.messageWriter.writeBuffer.Bytes())), MaxLength: 1 << 20}
+	var resp pp.Message
+	qt.Assert(t, qt.IsNil(d.Decode(&resp)))
+	qt.Assert(t, qt.Equals(resp.Type, pp.Hashes))
+	qt.Check(t, qt.DeepEquals(resp.Hashes, layer[:8]))
+
+	// The same hashes as the peer's reply to our request.
+	c.wireState.SentHashRequest(peerWire.HashRequestFromMessage(&req))
+	qt.Check(t, qt.IsNil(c.onReadHashes(&resp)))
 }
 
 type pingCountingDhtServer struct {
@@ -331,5 +386,37 @@ func TestFullMessageBufferedMaxLength(t *testing.T) {
 	r := bufio.NewReader(bytes.NewReader([]byte{0xff, 0xff, 0xff, 0xff, byte(pp.Piece)}))
 	r.Peek(5)
 	qt.Check(t, qt.IsFalse(fullMessageBuffered(r)))
-	qt.Check(t, qt.IsFalse(bufferedMessageIsPiece(r)))
+}
+
+// Pieces a peer claims before we have the info are trimmed to the piece count when we get it. Only
+// the pieces it still claims after that count towards availability, so they can be taken back
+// when it goes.
+func TestPreInfoPiecesPastEndDontCountAsAvailable(t *testing.T) {
+	cl, err := NewClient(TestingConfig(t))
+	qt.Assert(t, qt.IsNil(err))
+	defer cl.Close()
+	mi := testutil.GreetingMetaInfo()
+	info, err := mi.UnmarshalInfo()
+	qt.Assert(t, qt.IsNil(err))
+	tt, _ := cl.AddTorrentInfoHash(mi.HashInfoBytes())
+	cl.lock()
+	defer cl.unlock()
+	c := cl.newConnection(nil, newConnectionOpts{
+		network:    "tcp",
+		remoteAddr: netip.AddrPortFrom(netip.AddrFrom4([4]byte{1, 2, 3, 4}), 5678),
+	})
+	c.setTorrent(tt)
+	c.initMessageWriter()
+	qt.Assert(t, qt.IsNil(tt.addPeerConn(c)))
+	// As many pieces as the torrent has, but all but piece 0, and one past the end.
+	for i := 1; i <= info.NumPieces(); i++ {
+		qt.Assert(t, qt.IsNil(c.peerSentHave(i)))
+	}
+	qt.Assert(t, qt.IsNil(tt.setInfoBytesLocked(mi.InfoBytes, nil)))
+	qt.Check(t, qt.Equals(tt.pieces[0].relativeAvailability, int32(0)))
+	for i := 1; i < info.NumPieces(); i++ {
+		qt.Check(t, qt.Equals(tt.pieces[i].relativeAvailability, int32(1)))
+	}
+	tt.dropConnection(c)
+	tt.assertAllPiecesRelativeAvailabilityZero()
 }

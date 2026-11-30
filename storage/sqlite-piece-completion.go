@@ -37,7 +37,7 @@ func (me *sqlitePieceCompletion) Persistent() bool {
 var _ PieceCompletion = (*sqlitePieceCompletion)(nil)
 
 func NewSqlitePieceCompletion(dir string) (ret *sqlitePieceCompletion, err error) {
-	p := filepath.Join(dir, ".torrent.db")
+	p := filepath.Join(dir, sqlitePieceCompletionFileName)
 	db, err := sqlite.OpenConn(p, 0)
 	if err != nil {
 		return

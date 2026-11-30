@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -287,8 +288,8 @@ func TestPromotePartFileKeepsExistingFile(t *testing.T) {
 	}
 }
 
-// Padding files sharing a path are promoted once, and the others' part files are removed.
-func TestPromoteSharedPaddingFile(t *testing.T) {
+// Padding files aren't stored, even where they share a path, and their data reads as zeroes.
+func TestPaddingFilesNotStored(t *testing.T) {
 	dir := t.TempDir()
 	pad := metainfo.FileInfo{Path: []string{".pad", "2"}, Length: 2, ExtendedFileAttrs: metainfo.ExtendedFileAttrs{Attr: "p"}}
 	info := multiFileInfo(
@@ -301,13 +302,20 @@ func TestPromoteSharedPaddingFile(t *testing.T) {
 	qt.Assert(t, qt.IsNil(err))
 	for i := range info.NumPieces() {
 		p := ts.Piece(info.Piece(i))
-		_, err = p.WriteAt([]byte{byte('a' + i), byte('a' + i), 0, 0}, 0)
+		// Non-zero data for the padding is dropped.
+		_, err = p.WriteAt([]byte{byte('a' + i), byte('a' + i), 1, 1}, 0)
 		qt.Assert(t, qt.IsNil(err))
 		qt.Assert(t, qt.IsNil(p.MarkComplete()))
+		b := make([]byte, 4)
+		_, err = p.ReadAt(b, 0)
+		qt.Assert(t, qt.IsNil(err))
+		qt.Check(t, qt.Equals(string(b), string([]byte{byte('a' + i), byte('a' + i), 0, 0})))
+		var buf bytes.Buffer
+		_, err = p.(io.WriterTo).WriteTo(&buf)
+		qt.Assert(t, qt.IsNil(err))
+		qt.Check(t, qt.Equals(buf.String(), string(b)))
 	}
-	padPath := filepath.Join(dir, "t", ".pad", "2")
-	assertFileContents(t, padPath, "\x00\x00")
-	_, err = os.Stat(padPath + partFileSuffix)
+	_, err = os.Stat(filepath.Join(dir, "t", ".pad"))
 	qt.Assert(t, qt.ErrorIs(err, fs.ErrNotExist))
 	assertFileContents(t, filepath.Join(dir, "t", "a"), "aa")
 	assertFileContents(t, filepath.Join(dir, "t", "b"), "bb")

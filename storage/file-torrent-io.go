@@ -55,6 +55,12 @@ func (fst fileTorrentImplIO) ReadAt(b []byte, off int64) (n int, err error) {
 			// An empty file: nothing to read, and mmap can't map it.
 			continue
 		}
+		if fst.fts.isPadding(i) {
+			clear(b[:e.Length])
+			n += int(e.Length)
+			b = b[e.Length:]
+			continue
+		}
 		n1, err1 := fst.readFileAt(fst.fts.file(i), b[:e.Length], e.Start)
 		n += n1
 		b = b[n1:]
@@ -85,6 +91,12 @@ func (fst fileTorrentImplIO) WriteAt(p []byte, off int64) (n int, err error) {
 	) {
 		if e.Length == 0 {
 			// An empty file: nothing to write, and mmap can't map it.
+			continue
+		}
+		if fst.fts.isPadding(i) {
+			// Padding is zeroes by definition. Data from peers that isn't will fail the piece hash.
+			n += int(e.Length)
+			p = p[e.Length:]
 			continue
 		}
 		var f fileWriter

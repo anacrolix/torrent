@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/anacrolix/torrent/metainfo"
 )
@@ -30,12 +31,21 @@ func infoHashPathMaker(baseDir string, info *metainfo.Info, infoHash metainfo.Ha
 	return filepath.Join(baseDir, infoHash.HexString())
 }
 
+// Whether sub is base or a path under it, as spelled.
 func isSubFilepath(base, sub string) bool {
 	rel, err := filepath.Rel(base, sub)
 	if err != nil {
 		return false
 	}
-	return rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator))
+	if rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
+		return false
+	}
+	// Rel doesn't compare names the way the filesystem does. On Windows it uses
+	// strings.EqualFold, which takes "Kodi" (Kelvin sign) for "Kodi", and "kodi" too, which a
+	// case-sensitive directory keeps apart. So sub can leave base through ".." and come back down
+	// a different directory that Rel mistakes for base. Only accept rel if it leads from base to
+	// sub as spelled.
+	return filepath.Join(base, rel) == filepath.Clean(sub)
 }
 
 // Checks that the OS paths for a torrent's files are distinct files under dir. Files can't share a
@@ -83,6 +93,49 @@ func checkTorrentFilePaths(dir string, filePaths []string, fileInfos []metainfo.
 			if err := add(d, i, true); err != nil {
 				return err
 			}
+		}
+	}
+	return nil
+}
+
+// Checks that no two of a torrent's files that are already on disk are the same file.
+// checkTorrentFilePaths compares paths as strings, but distinct paths can name one file: on a
+// case-insensitive or normalizing file system ("a" and "A"), or through hard links or symlinks. A
+// torrent could then list a file that's already there under many names, and the initial hash check
+// would test the file's bytes against a guess for each of them. Padding files aren't stored, so they
+// don't count.
+func checkTorrentFilesDistinct(filePaths []string, fileInfos []metainfo.FileInfo, partFiles bool) error {
+	type key struct {
+		size    int64
+		modTime time.Time
+	}
+	type existing struct {
+		fileIndex int
+		fi        os.FileInfo
+	}
+	// Only files that agree on these can be the same file, which keeps the comparisons down.
+	byKey := make(map[key][]existing)
+	for i, filePath := range filePaths {
+		if isPaddingFile(&fileInfos[i]) {
+			continue
+		}
+		names := []string{filePath}
+		if partFiles {
+			names = append(names, filePath+partFileSuffix)
+		}
+		for _, name := range names {
+			fi, err := os.Stat(name)
+			if err != nil || !fi.Mode().IsRegular() {
+				// Nothing that can be read as the file's data.
+				continue
+			}
+			k := key{fi.Size(), fi.ModTime()}
+			for _, prev := range byKey[k] {
+				if prev.fileIndex != i && os.SameFile(prev.fi, fi) {
+					return fmt.Errorf("file %v: %q is the same file as file %v", i, name, prev.fileIndex)
+				}
+			}
+			byKey[k] = append(byKey[k], existing{i, fi})
 		}
 	}
 	return nil

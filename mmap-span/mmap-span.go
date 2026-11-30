@@ -60,26 +60,39 @@ func (ms *MMapSpan) ReadAt(p []byte, off int64) (n int, err error) {
 		err = fs.ErrClosed
 		return
 	}
-	n = ms.locateCopy(func(a, b []byte) (_, _ []byte) { return a, b }, p, off)
+	n = ms.locateCopy(false, p, off)
 	if n != len(p) {
 		err = io.EOF
 	}
 	return
 }
 
-func copyBytes(dst, src []byte) int {
-	return copy(dst, src)
-}
+// Zeroes is a Mmap for a segment that isn't stored, such as a BEP 47 padding file: it reads as
+// zeroes, and writes to it are dropped.
+var Zeroes Mmap = zeroes{}
 
-func (ms *MMapSpan) locateCopy(
-	copyArgs func(remainingArgument, mmapped []byte) (dst, src []byte),
-	p []byte,
-	off int64,
-) (n int) {
+type zeroes struct{}
+
+func (zeroes) Flush() error  { return nil }
+func (zeroes) Unmap() error  { return nil }
+func (zeroes) Bytes() []byte { return nil }
+
+func (ms *MMapSpan) locateCopy(write bool, p []byte, off int64) (n int) {
 	for i, e := range ms.segmentLocater.LocateIter(segments.Extent{Start: off, Length: int64(len(p))}) {
-		mMapBytes := ms.mMaps[i].Bytes()[e.Start:]
-		// log.Printf("got segment %v: %v, copying %v, %v", i, e, len(p), len(mMapBytes))
-		_n := copyBytes(copyArgs(p, mMapBytes))
+		var _n int
+		if _, ok := ms.mMaps[i].(zeroes); ok {
+			_n = int(e.Length)
+			if !write {
+				clear(p[:_n])
+			}
+		} else {
+			mMapBytes := ms.mMaps[i].Bytes()[e.Start:]
+			if write {
+				_n = copy(mMapBytes, p)
+			} else {
+				_n = copy(p, mMapBytes)
+			}
+		}
 		p = p[_n:]
 		n += _n
 		panicif.NotEq(segments.Int(_n), e.Length)
@@ -95,7 +108,7 @@ func (ms *MMapSpan) WriteAt(p []byte, off int64) (n int, err error) {
 		err = fs.ErrClosed
 		return
 	}
-	n = ms.locateCopy(func(a, b []byte) (_, _ []byte) { return b, a }, p, off)
+	n = ms.locateCopy(true, p, off)
 	if n != len(p) {
 		err = io.ErrShortWrite
 	}

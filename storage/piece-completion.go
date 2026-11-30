@@ -102,6 +102,12 @@ const (
 	boltPieceCompletionFileName   = ".torrent.bolt.db"
 )
 
+// Get the first file path component. We can't use filepath.Split because that breaks off the last
+// one.
+func firstComponent(filePath string) string {
+	return strings.SplitN(filePath, string(filepath.Separator), 2)[0]
+}
+
 // Reports whether filePath, a torrent file's path, is where a default piece completion database
 // for dir is, or could be, kept. Storage that puts torrent files in the same directory as its
 // database must refuse these: the names come from the torrent, and whoever writes the database

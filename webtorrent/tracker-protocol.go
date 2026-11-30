@@ -3,6 +3,7 @@ package webtorrent
 import (
 	"fmt"
 	"math"
+	"unicode/utf8"
 
 	"github.com/pion/webrtc/v4"
 )
@@ -56,6 +57,21 @@ func jsonStringToInfoHash(s string) (ih [20]byte, err error) {
 		err = fmt.Errorf("string decoded to %v bytes", len(b))
 	}
 	return
+}
+
+// The length of the offer IDs we generate, as does the reference WebTorrent implementation. We
+// don't accept longer ones.
+const maxOfferIdLen = 20
+
+// Offer IDs come from the tracker (and through it, from other peers), and are kept for as long as
+// the connections made from the offer. They're bytes encoded like infohashes, so each code point
+// is a byte of the ID.
+func checkJsonOfferId(s string) error {
+	n := utf8.RuneCountInString(s)
+	if n > maxOfferIdLen {
+		return fmt.Errorf("offer_id has %v characters, more than %v", n, maxOfferIdLen)
+	}
+	return nil
 }
 
 func decodeJsonByteString(s string, b []byte) ([]byte, error) {

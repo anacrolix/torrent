@@ -412,6 +412,11 @@ func (tc *TrackerClient) trackerReadLoop(tracker *websocket.Conn) error {
 				tc.slogger().Warn("error decoding info_hash in offer", "err", err)
 				break
 			}
+			err = checkJsonOfferId(ar.OfferID)
+			if err != nil {
+				tc.slogger().Warn("bad offer_id in offer", "err", err)
+				break
+			}
 			err = tc.handleOffer(offerContext{
 				SessDesc: *ar.Offer,
 				Id:       ar.OfferID,

@@ -265,7 +265,10 @@ func (t *Torrent) selectivePieceAvailabilityFromPeers(i pieceIndex) (count int) 
 		if _, ok := t.connsWithAllPieces[c]; ok {
 			continue
 		}
-		if c.peerHasPiece(i) {
+		// Count only the pieces the peer actually claimed, matching what's taken back when it's
+		// dropped. peerHasPiece would report every piece for a peer that claimed as many as the
+		// torrent has, which happens before the info trims claims past the end.
+		if c.peerPieces().ContainsInt(i) {
 			count++
 		}
 	}

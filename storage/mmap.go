@@ -133,7 +133,16 @@ func mMapTorrent(md *metainfo.Info, location string) (mms *mmapSpan.MMapSpan, er
 	if err != nil {
 		return
 	}
+	err = checkTorrentFilesDistinct(fileNames, miFiles, false)
+	if err != nil {
+		return
+	}
 	for i, miFile := range miFiles {
+		if isPaddingFile(&miFile) {
+			// Not stored: see fileTorrentImpl.isPadding.
+			mMaps = append(mMaps, mmapSpan.Zeroes)
+			continue
+		}
 		var mm FileMapping
 		mm, err = mmapFile(fileNames[i], miFile.Length)
 		if err != nil {

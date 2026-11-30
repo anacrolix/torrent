@@ -2,6 +2,8 @@ package metainfo
 
 import (
 	"bytes"
+	"runtime"
+	"strings"
 	"testing"
 
 	qt "github.com/go-quicktest/qt"
@@ -60,6 +62,49 @@ func TestUnmarshalBadMetainfoNodes(t *testing.T) {
 	// Should barf on the integer in the nodes list.
 	err := bencode.Unmarshal([]byte("d5:nodesl1:ai42eee"), &mi)
 	qt.Assert(t, qt.IsNotNil(err))
+}
+
+func TestUnmarshalNode(t *testing.T) {
+	ok := func(input, expected string) {
+		t.Helper()
+		var n Node
+		qt.Assert(t, qt.IsNil(bencode.Unmarshal([]byte(input), &n)), qt.Commentf("%q", input))
+		qt.Check(t, qt.Equals(n, Node(expected)))
+	}
+	ok("12:1.2.3.4:5555", "1.2.3.4:5555")
+	ok("l7:1.2.3.4i5555ee", "1.2.3.4:5555")
+	ok("l3:::1i5555ee", "[::1]:5555")
+	// Items after the host and port are ignored.
+	ok("l7:1.2.3.4i5555ei1ed1:a1:bee", "1.2.3.4:5555")
+	for _, input := range []string{
+		"i42e",
+		"de",
+		"le",
+		"l7:1.2.3.4e",
+		"li1ei5555ee",
+		"l7:1.2.3.44:5555e",
+		"l7:1.2.3.4i5555",
+	} {
+		var n Node
+		qt.Check(t, qt.IsNotNil(bencode.Unmarshal([]byte(input), &n)), qt.Commentf("%q", input))
+	}
+}
+
+// Items after the host and port were decoded generically, and nested one-key dicts there were built
+// as a Go map per 4 bytes, over 200 bytes allocated per byte of input, although they're thrown away.
+func TestUnmarshalNodeIgnoredItemsAreNotBuilt(t *testing.T) {
+	nested := strings.Repeat("d0:", 50) + "de" + strings.Repeat("e", 50)
+	input := []byte("d5:nodesll9:127.0.0.1i9el" + strings.Repeat(nested, 500) + "eeee")
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	var mi MetaInfo
+	err := bencode.Unmarshal(input, &mi)
+	runtime.ReadMemStats(&after)
+	qt.Assert(t, qt.IsNil(err))
+	qt.Assert(t, qt.DeepEquals(mi.Nodes, []Node{"127.0.0.1:9"}))
+	perByte := float64(after.TotalAlloc-before.TotalAlloc) / float64(len(input))
+	// What's left is garbage from reading raw values, around 20 bytes per byte of input.
+	qt.Check(t, qt.IsTrue(perByte < 64), qt.Commentf("%.0f bytes allocated per byte of input", perByte))
 }
 
 func TestMetainfoEmptyInfoBytes(t *testing.T) {

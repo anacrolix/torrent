@@ -98,9 +98,12 @@ func (me *WebSeed) cancelAllRequests() {
 
 // Trigger the webseed request scheduler if this webseed's URL is under-utilized.
 func (me *WebSeed) onNeedUpdateRequests(reason updateRequestReason) {
-	if me.cl.webseedHostLowOnRequests(me.hostKey) {
-		me.cl.updateWebseedRequestsWithReason(reason)
-	}
+	// Webseed requests are planned Client-wide, so this can't run in domain mode.
+	me.t.deferExclusiveOnce(webseedNeedUpdateRequestsKey{me}, func() {
+		if me.cl.webseedHostLowOnRequests(me.hostKey) {
+			me.cl.updateWebseedRequestsWithReason(reason)
+		}
+	})
 }
 
 func (me *WebSeed) updateExpectingChunks() {
@@ -198,6 +201,7 @@ func (ws *WebSeed) intoSpec(begin, end RequestIndex) webseed.RequestSpec {
 }
 
 func (ws *WebSeed) spawnRequest(begin, end RequestIndex, logger *slog.Logger) {
+	ws.cl.assertExclusive()
 	extWsReq := ws.client.StartNewRequest(ws.closedCtx, ws.intoSpec(begin, end), logger)
 	wsReq := webseedRequest{
 		logger:  logger,

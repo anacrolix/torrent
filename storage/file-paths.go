@@ -31,12 +31,21 @@ func infoHashPathMaker(baseDir string, info *metainfo.Info, infoHash metainfo.Ha
 	return filepath.Join(baseDir, infoHash.HexString())
 }
 
+// Whether sub is base or a path under it, as spelled.
 func isSubFilepath(base, sub string) bool {
 	rel, err := filepath.Rel(base, sub)
 	if err != nil {
 		return false
 	}
-	return rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator))
+	if rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
+		return false
+	}
+	// Rel doesn't compare names the way the filesystem does. On Windows it uses
+	// strings.EqualFold, which takes "Kodi" (Kelvin sign) for "Kodi", and "kodi" too, which a
+	// case-sensitive directory keeps apart. So sub can leave base through ".." and come back down
+	// a different directory that Rel mistakes for base. Only accept rel if it leads from base to
+	// sub as spelled.
+	return filepath.Join(base, rel) == filepath.Clean(sub)
 }
 
 // Checks that the OS paths for a torrent's files are distinct files under dir. Files can't share a

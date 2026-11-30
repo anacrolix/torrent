@@ -532,11 +532,15 @@ func (p Piece) obtainHashV2() (hash [32]byte, err error) {
 		hash = p.mustGetOnlyFile().piecesRoot.Unwrap()
 		return
 	}
-	storage := p.Storage()
-	if c := storage.Completion(); c.Ok && !c.Complete {
+	// The hash goes to peers, so only derive it from data we'd also serve them in blocks. Storage
+	// for a piece we don't have, including one of unknown completion, can hold anything that was
+	// already at the file's path, and nothing has checked it. Check before touching storage: it
+	// isn't open with DeferStorageOpen, and some storage asserts completion is known.
+	if !p.t.pieceComplete(p.Index()) {
 		err = errors.New("piece incomplete")
 		return
 	}
+	storage := p.Storage()
 
 	h := merkle.NewHash()
 	if _, err = storage.WriteTo(h); err != nil {

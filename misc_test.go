@@ -1,8 +1,11 @@
 package torrent
 
 import (
+	"maps"
 	"math"
 	"reflect"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -276,6 +279,45 @@ func TestValidateInfoAcceptsWellFormed(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A v2 file tree names a directory once, but every file below it gets a path that names it again.
+// The total of those paths must be bounded by the size of the tree, in names as well as in
+// components, without refusing deep trees or many files on their own.
+func TestValidateInfoV2FileTreePathCost(t *testing.T) {
+	// numDeep empty files below the chain of dirs, and numShallow more at the top level.
+	v2Info := func(dirs []string, numDeep, numShallow int) *metainfo.Info {
+		files := func(n int) metainfo.FileTree {
+			dir := make(map[string]metainfo.FileTree, n+1)
+			for i := range n {
+				dir["f"+strconv.Itoa(i)] = metainfo.FileTree{}
+			}
+			return metainfo.FileTree{Dir: dir}
+		}
+		deep := files(numDeep)
+		for _, name := range slices.Backward(dirs) {
+			deep = metainfo.FileTree{Dir: map[string]metainfo.FileTree{name: deep}}
+		}
+		root := files(numShallow)
+		maps.Copy(root.Dir, deep.Dir)
+		return &metainfo.Info{MetaVersion: 2, Name: "x", PieceLength: 16384, FileTree: root}
+	}
+	dirChain := func(depth, nameLen int) []string {
+		return slices.Repeat([]string{strings.Repeat("d", nameLen)}, depth)
+	}
+	// About as deep as the bencode depth limit allows a .torrent to nest.
+	deep := dirChain(59, 1)
+	qt.Check(t, qt.ErrorMatches(validateInfo(v2Info(deep, 100_000, 0)), ".*file tree paths cost.*"))
+	// Few directories with long names cost as much as many with short ones.
+	longNames := dirChain(13, 250)
+	qt.Check(t, qt.ErrorMatches(validateInfo(v2Info(longNames, 100_000, 0)), ".*file tree paths cost.*"))
+	// Small trees pass at any depth.
+	qt.Check(t, qt.IsNil(validateInfo(v2Info(deep, 1000, 0))))
+	qt.Check(t, qt.IsNil(validateInfo(v2Info(longNames, 1000, 0))))
+	// So do many files, if most of them aren't deep.
+	qt.Check(t, qt.IsNil(validateInfo(v2Info(deep, 1, 100_000))))
+	// And many files a few ordinary directories down.
+	qt.Check(t, qt.IsNil(validateInfo(v2Info(dirChain(4, 20), 100_000, 0))))
 }
 
 // End-to-end: AddTorrentSpec with a crafted v2 info dict containing a short pieces root

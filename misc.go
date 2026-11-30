@@ -100,6 +100,20 @@ const maxInfoPieces = 1 << 24
 // integers used for chunk arithmetic. Real torrents use far smaller pieces.
 const maxPieceLength = 1 << 30
 
+// A v2 file tree names each directory once, but every file below a directory is given a path that
+// spells it out again (metainfo.FileInfo.Path and PathUtf8, the File's path strings, and the
+// storage's paths), so a deep tree of many small files implies far more memory than its size.
+// These bound the total cost of all file paths, counted as a string header plus the name bytes for
+// each component, to a multiple of the cost of the tree's own nodes counted the same way, plus an
+// allowance so small trees pass at any depth. In a v1 info every file spells out its own path, so
+// it needs no cap. The ratio is roughly how much longer a file's directories are than its own
+// name. It is a tunable policy limit, not a protocol one.
+const (
+	fileTreePathComponentCost  = 16
+	maxFileTreePathCostPerNode = 16
+	fileTreePathCostAllowance  = 4 << 20
+)
+
 func validateInfo(info *metainfo.Info) error {
 	// A negative piece length later reaches Piece.V1Length, which panics.
 	if info.PieceLength < 0 {
@@ -133,11 +147,21 @@ func validateInfo(info *metainfo.Info) error {
 		// Count pieces in int64 with an early bound. Info.NumPieces does the same ceiling division
 		// but returns int (which overflows on 32-bit for a huge declared length) and applies no
 		// cap, so counting it here is both safer and lets us stop as soon as the bound is passed.
-		var numPieces int64
+		var numPieces, nodesCost, filePathsCost int64
 		var err error
 		info.FileTree.Walk(nil, func(path []string, ft *metainfo.FileTree) {
-			if err != nil || ft.IsDir() {
+			if err != nil {
 				return
+			}
+			nodesCost += fileTreePathComponentCost
+			if len(path) != 0 {
+				nodesCost += int64(len(path[len(path)-1]))
+			}
+			if ft.IsDir() {
+				return
+			}
+			for _, name := range path {
+				filePathsCost += fileTreePathComponentCost + int64(len(name))
 			}
 			// File lengths are non-negative (checked by FileTree.Validate above).
 			numPieces += ft.File.Length / info.PieceLength
@@ -150,6 +174,10 @@ func validateInfo(info *metainfo.Info) error {
 		})
 		if err != nil {
 			return err
+		}
+		if limit := fileTreePathCostAllowance + maxFileTreePathCostPerNode*nodesCost; filePathsCost > limit {
+			return fmt.Errorf("file tree paths cost %v, more than the %v allowed for a tree that costs %v",
+				filePathsCost, limit, nodesCost)
 		}
 		// A hybrid info carries both a v1 hash list and a v2 file tree. If their piece counts
 		// disagree, later code indexes the v1 hashes by the v2 count and slices out of range.

@@ -141,6 +141,10 @@ func (fs *fileClientImpl) OpenTorrent(
 	if err != nil {
 		return
 	}
+	err = checkTorrentFilesDistinct(filePaths, metainfoFileInfos, fs.opts.partFiles())
+	if err != nil {
+		return
+	}
 	if !fs.opts.FollowSymlinksOutOfTorrentDir {
 		err = checkTorrentFileLinks(dir, filePaths, fs.opts.partFiles())
 		if err != nil {

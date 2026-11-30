@@ -473,16 +473,16 @@ func TestIssue1268UpdateCompletionInvariant(t *testing.T) {
 
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		cl.rLock()
 		var hasAll bool
-		for c := range tt.conns {
-			all, known := c.peerHasAllPieces()
-			if all && known {
-				hasAll = true
-				break
+		tt.callDomainTurn(func() {
+			for c := range tt.conns {
+				all, known := c.peerHasAllPieces()
+				if all && known {
+					hasAll = true
+					break
+				}
 			}
-		}
-		cl.rUnlock()
+		})
 		if hasAll {
 			break
 		}

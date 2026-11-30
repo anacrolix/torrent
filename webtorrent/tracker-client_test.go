@@ -136,3 +136,111 @@ func TestUnansweredTrackerPingClosesConnection(t *testing.T) {
 		t.Fatal("tracker read loop did not exit after unanswered ping")
 	}
 }
+
+// An offer's ID is kept by every peer conn made from the offer's data channels. Offers whose ID is
+// longer than the protocol's 20 bytes must be dropped before a peer connection is made for them.
+func TestOfferWithLongOfferIdIgnored(t *testing.T) {
+	var offerer TrackerClient
+	pc, dc, offer, err := offerer.newOffer(offerer.slogger(), "", [20]byte{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pc.Close()
+	defer dc.Close()
+
+	for _, test := range []struct {
+		name     string
+		offerId  string
+		answered bool
+	}{
+		{"protocol", binaryToJsonString([]byte("\x00\x7f\x80\xff0123456789abcdef")), true},
+		{"short", binaryToJsonString([]byte(strings.Repeat("\xff", 16))), true},
+		{"long", binaryToJsonString([]byte(strings.Repeat("\xff", maxOfferIdLen+1))), false},
+		// Still fits within the tracker message size limit.
+		{"huge", strings.Repeat("x", maxTrackerMessageSize/2), false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			message, err := json.Marshal(AnnounceResponse{
+				Action:   "announce",
+				InfoHash: binaryToJsonString(make([]byte, 20)),
+				PeerID:   binaryToJsonString(make([]byte, 20)),
+				Offer:    &offer,
+				OfferID:  test.offerId,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			answers := make(chan AnnounceResponse, 1)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				conn, err := websocket.Accept(w, r, nil)
+				if err != nil {
+					return
+				}
+				defer conn.CloseNow()
+				if conn.Write(r.Context(), websocket.MessageText, message) != nil {
+					return
+				}
+				if test.answered {
+					_, reply, err := conn.Read(r.Context())
+					if err != nil {
+						return
+					}
+					var ar AnnounceResponse
+					if json.Unmarshal(reply, &ar) != nil {
+						return
+					}
+					answers <- ar
+				}
+				// The client's read loop sees this after it has handled the offer.
+				conn.Close(websocket.StatusNormalClosure, "")
+			}))
+			defer server.Close()
+
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			conn, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(server.URL, "http"), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.CloseNow()
+			conn.SetReadLimit(maxTrackerMessageSize)
+
+			tc := &TrackerClient{
+				OnConn: func(dc DataChannelConn, _ DataChannelContext) { dc.Close() },
+				wsConn: conn,
+			}
+			tc.cond.L = &tc.mu
+			readLoopErr := make(chan error, 1)
+			go func() { readLoopErr <- tc.trackerReadLoop(conn) }()
+			select {
+			case <-readLoopErr:
+			case <-ctx.Done():
+				t.Fatal("timed out waiting for the read loop")
+			}
+
+			tc.mu.Lock()
+			peerConns := len(tc.rtcPeerConns)
+			for _, pc := range tc.rtcPeerConns {
+				defer pc.Close()
+			}
+			tc.mu.Unlock()
+			if !test.answered {
+				if peerConns != 0 {
+					t.Fatalf("%v peer connections made for the offer", peerConns)
+				}
+				return
+			}
+			if peerConns != 1 {
+				t.Fatalf("%v peer connections made for the offer, want 1", peerConns)
+			}
+			select {
+			case answer := <-answers:
+				if answer.Answer == nil || answer.OfferID != test.offerId {
+					t.Fatalf("unexpected reply to the offer: %+v", answer)
+				}
+			default:
+				t.Fatal("offer wasn't answered")
+			}
+		})
+	}
+}

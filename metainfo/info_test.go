@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -144,4 +145,43 @@ func TestBuildFromFilePathFollowsFileSymlinks(t *testing.T) {
 			t.Fatal("symlink to a directory accepted")
 		}
 	}
+}
+
+func TestV2SingleFileIsNotDir(t *testing.T) {
+	file := FileTree{File: FileTreeFile{Length: 3, PiecesRoot: string(make([]byte, 32))}}
+	single := Info{
+		Name:        "a.bin",
+		MetaVersion: 2,
+		PieceLength: 16 << 10,
+		FileTree:    FileTree{Dir: map[string]FileTree{"a.bin": file}},
+	}
+	qt.Check(t, qt.IsFalse(single.IsDir()))
+	files := single.UpvertedFiles()
+	qt.Assert(t, qt.HasLen(files, 1))
+	qt.Check(t, qt.HasLen(files[0].BestPath(), 0))
+	qt.Check(t, qt.Equals(files[0].Length, 3))
+	qt.Check(t, qt.IsTrue(files[0].PiecesRoot.Ok))
+	qt.Check(t, qt.Equals(files[0].DisplayPath(&single), "a.bin"))
+
+	// A hybrid single-file torrent's v1 and v2 files agree.
+	hybrid := single
+	hybrid.Length = 3
+	qt.Check(t, qt.IsFalse(hybrid.IsDir()))
+	qt.Check(t, qt.DeepEquals(
+		hybrid.UpvertedFiles()[0].BestPath(),
+		slices.Collect(hybrid.UpvertedV1Files())[0].BestPath()))
+
+	// One file under another name is a directory with that file in it.
+	otherName := single
+	otherName.Name = "dir"
+	qt.Check(t, qt.IsTrue(otherName.IsDir()))
+	qt.Check(t, qt.DeepEquals(otherName.UpvertedFiles()[0].BestPath(), []string{"a.bin"}))
+
+	// So is a directory named after the torrent.
+	nested := single
+	nested.FileTree = FileTree{Dir: map[string]FileTree{
+		"a.bin": {Dir: map[string]FileTree{"b": file}},
+	}}
+	qt.Check(t, qt.IsTrue(nested.IsDir()))
+	qt.Check(t, qt.DeepEquals(nested.UpvertedFiles()[0].BestPath(), []string{"a.bin", "b"}))
 }

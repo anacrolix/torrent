@@ -90,7 +90,7 @@ type PeerConn struct {
 	// PeerExtensionIDs and PeerPrefersEncryption, keep their selectors on PeerConn.
 	peerExtendedHandshake
 
-	// The torrent whose download limiter limits this connection's reads (torrent_rate.go). Set
+	// The torrent whose download limiter limits this connection's reads (torrent-rate.go). Set
 	// with t, and read by the reading goroutine, which can't take the client lock.
 	limitedBy atomic.Pointer[Torrent]
 

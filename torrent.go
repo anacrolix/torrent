@@ -157,7 +157,8 @@ type Torrent struct {
 	// active connections if were told about the peer after connecting with
 	// them. That encourages us to reconnect to peers that are well known in
 	// the swarm.
-	peers                    prioritizedPeers
+	peers prioritizedPeers
+	// Retry state when DownloadRateLimiter defers outgoing dials until tokens refill.
 	openNewConnsRetryTimer   *releasedTimer
 	openNewConnsRetryPending bool
 	// An announcer for each tracker URL. Note this includes non-regular trackers too.
@@ -2784,6 +2785,7 @@ func downloadRateLimiterRefillDelay(rl *rate.Limiter, tokens float64) (time.Dura
 		minDelay = 10 * time.Millisecond
 		maxDelay = 5 * time.Second
 	)
+	// Wait for a full token (1) so the tokens <= 0 gate clears cleanly on retry.
 	seconds := (1 - tokens) / float64(limit)
 	if seconds >= maxDelay.Seconds() {
 		return maxDelay, true

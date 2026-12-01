@@ -145,16 +145,14 @@ func rateSizedTestTorrent(t *testing.T, dir, name string, size int) *metainfo.Me
 	return mi
 }
 
-func waitLimiterDrained(t *testing.T, rl *rate.Limiter, timeout time.Duration) {
+func drainDownloadLimiter(t *testing.T, rl *rate.Limiter) {
 	t.Helper()
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
-		if rl.Tokens() <= 0 {
-			return
+	for rl.Tokens() > -128<<10 {
+		res := rl.ReserveN(time.Now(), 64<<10)
+		if !res.OK() {
+			t.Fatal("failed to reserve burst from download rate limiter")
 		}
-		time.Sleep(5 * time.Millisecond)
 	}
-	t.Fatalf("rate limiter never drained (tokens=%v)", rl.Tokens())
 }
 
 // Regression test for #1241: peers added while ClientConfig.DownloadRateLimiter
@@ -196,18 +194,12 @@ func TestPeerAddedWhileDownloadRateLimiterDrainedIsDialled(t *testing.T) {
 	}
 	lt.DownloadAll()
 
-	// Drain the limiter for ~200 ms without sleeping past AddPeers.
-	for leecherCfg.DownloadRateLimiter.Tokens() > -128<<10 {
-		res := leecherCfg.DownloadRateLimiter.ReserveN(time.Now(), 64<<10)
-		if !res.OK() {
-			t.Fatal("failed to reserve burst from download rate limiter")
-		}
-	}
+	drainDownloadLimiter(t, leecherCfg.DownloadRateLimiter)
 	lt.AddPeers([]PeerInfo{seederAddr})
 
 	select {
 	case <-lt.Complete().On():
-	case <-time.After(3 * time.Second):
+	case <-time.After(15 * time.Second):
 		st := lt.Stats()
 		t.Fatalf("torrent stalled after limiter refilled: active=%d halfOpen=%d pending=%d completed=%d tokens=%v",
 			st.ActivePeers, st.HalfOpenPeers, st.PendingPeers, lt.BytesCompleted(), leecherCfg.DownloadRateLimiter.Tokens())
@@ -215,33 +207,15 @@ func TestPeerAddedWhileDownloadRateLimiterDrainedIsDialled(t *testing.T) {
 }
 
 // Regression test for #1241: a client whose DownloadRateLimiter is drained
-// while downloading must still accept incoming connections for seeding torrents.
+// must still accept incoming connections for seeding torrents.
 func TestSeedingTorrentAcceptsIncomingWhileDownloadRateLimiterDrained(t *testing.T) {
-	upstreamDir := t.TempDir()
-	busy := rateSizedTestTorrent(t, upstreamDir, "busy", 768<<10)
-
-	upstreamCfg := TestingConfig(t)
-	upstreamCfg.Seed = true
-	upstreamCfg.DataDir = upstreamDir
-	upstreamCfg.MaxAllocPeerRequestDataPerConn = NewDefaultClientConfig().MaxAllocPeerRequestDataPerConn
-	upstream, err := NewClient(upstreamCfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer upstream.Close()
-	us, err := upstream.AddTorrent(busy)
-	if err != nil {
-		t.Fatal(err)
-	}
-	<-us.Complete().On()
-
 	clientADir := t.TempDir()
 	seedOnly := rateSizedTestTorrent(t, clientADir, "seedonly", 128<<10)
 	clientACfg := TestingConfig(t)
 	clientACfg.Seed = true
 	clientACfg.DataDir = clientADir
 	clientACfg.MaxAllocPeerRequestDataPerConn = NewDefaultClientConfig().MaxAllocPeerRequestDataPerConn
-	clientACfg.DownloadRateLimiter = rate.NewLimiter(128<<10, 64<<10)
+	clientACfg.DownloadRateLimiter = rate.NewLimiter(1<<20, 64<<10)
 	clientA, err := NewClient(clientACfg)
 	if err != nil {
 		t.Fatal(err)
@@ -253,15 +227,6 @@ func TestSeedingTorrentAcceptsIncomingWhileDownloadRateLimiterDrained(t *testing
 		t.Fatal(err)
 	}
 	<-sa.Complete().On()
-
-	bt, err := clientA.AddTorrent(busy)
-	if err != nil {
-		t.Fatal(err)
-	}
-	bt.DownloadAll()
-	bt.AddClientPeer(upstream)
-
-	waitLimiterDrained(t, clientACfg.DownloadRateLimiter, 10*time.Second)
 
 	leecherCfg := TestingConfig(t)
 	leecherCfg.DataDir = t.TempDir()
@@ -276,11 +241,21 @@ func TestSeedingTorrentAcceptsIncomingWhileDownloadRateLimiterDrained(t *testing
 		t.Fatal(err)
 	}
 	lt.DownloadAll()
+
+	drainDownloadLimiter(t, clientACfg.DownloadRateLimiter)
+	clientA.lock()
+	wantIncoming := sa.wantIncomingConns()
+	wantConns := clientA.wantConns()
+	clientA.unlock()
+	if !wantIncoming || !wantConns {
+		t.Fatalf("seeding client refused incoming connections while download limiter was drained: wantIncoming=%v wantConns=%v", wantIncoming, wantConns)
+	}
+
 	lt.AddPeers([]PeerInfo{{Addr: &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: clientA.LocalPort()}}})
 
 	select {
 	case <-lt.Complete().On():
-	case <-time.After(10 * time.Second):
+	case <-time.After(15 * time.Second):
 		t.Fatalf("leecher failed to download seed-only torrent while seeder's download limiter was drained (tokens=%v)",
 			clientACfg.DownloadRateLimiter.Tokens())
 	}

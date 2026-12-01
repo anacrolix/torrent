@@ -1889,12 +1889,14 @@ func (t *Torrent) pendRequest(req RequestIndex) {
 
 func (t *Torrent) pieceCompletionChanged(piece pieceIndex, reason updateRequestReason) {
 	t.cl.event.Broadcast()
+	// Update _pendingPieces before completion callbacks run, because onPieceCompleted can drop
+	// mutually-complete peers and check pending-pieces/request-order consistency via openNewConns.
+	t.updatePiecePriority(piece, reason)
 	if t.pieceComplete(piece) {
 		t.onPieceCompleted(piece)
 	} else {
 		t.onIncompletePiece(piece)
 	}
-	t.updatePiecePriority(piece, reason)
 }
 
 func (t *Torrent) numReceivedConns() (ret int) {

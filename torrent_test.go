@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"testing"
@@ -500,6 +501,29 @@ func TestIssue1268UpdateCompletionInvariant(t *testing.T) {
 	case <-disconnected:
 	case <-time.After(5 * time.Second):
 		t.Fatal("timed out waiting for mutually complete peer disconnect")
+	}
+}
+
+func TestKnownSwarmRace(t *testing.T) {
+	cl, err := NewClient(TestingConfig(t))
+	qt.Assert(t, qt.IsNil(err))
+	defer cl.Close()
+	tt, _ := cl.AddTorrentInfoHash([20]byte{1})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := range 2000 {
+			addr := netip.AddrPortFrom(netip.AddrFrom4([4]byte{10, 0, byte(i >> 8), byte(i)}), 6881)
+			tt.AddPeers([]PeerInfo{{Addr: addr}})
+		}
+	}()
+	for {
+		select {
+		case <-done:
+			return
+		default:
+			tt.KnownSwarm()
+		}
 	}
 }
 

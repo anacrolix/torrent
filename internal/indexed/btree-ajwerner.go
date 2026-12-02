@@ -5,17 +5,16 @@ package indexed
 import (
 	"iter"
 
-	"github.com/anacrolix/btree"
+	"github.com/ajwerner/btree"
 	g "github.com/anacrolix/generics"
 )
 
 type ajwernerBtreeSet[R any] struct {
-	inner btree.Set[R]
+	inner *btree.Set[R]
 }
 
 func (me *ajwernerBtreeSet[R]) Delete(r R) (actual R, removed bool) {
-	actual, _, removed = me.inner.Map.Delete(r)
-	return
+	return me.inner.Delete(r)
 }
 
 func (me *ajwernerBtreeSet[R]) Upsert(r R) (_ R, overwrote bool) {
@@ -23,8 +22,7 @@ func (me *ajwernerBtreeSet[R]) Upsert(r R) (_ R, overwrote bool) {
 }
 
 func (me *ajwernerBtreeSet[R]) Contains(r R) bool {
-	_, ok := me.inner.Get(r)
-	return ok
+	return me.inner.Contains(r)
 }
 
 func (me *ajwernerBtreeSet[R]) Len() int {
@@ -34,7 +32,7 @@ func (me *ajwernerBtreeSet[R]) Len() int {
 func (me *ajwernerBtreeSet[R]) Iter(yield func(R) bool) {
 	it := me.inner.Iterator()
 	for it.First(); it.Valid(); it.Next() {
-		if !yield(it.Cur()) {
+		if !yield(it.Item()) {
 			return
 		}
 	}
@@ -45,7 +43,7 @@ func (me *ajwernerBtreeSet[R]) IterFrom(start R) iter.Seq[R] {
 		it := me.inner.Iterator()
 		it.SeekGE(start)
 		for ; it.Valid(); it.Next() {
-			if !yield(it.Cur()) {
+			if !yield(it.Item()) {
 				return
 			}
 		}
@@ -58,9 +56,9 @@ func (me *ajwernerBtreeSet[R]) GetGte(start R) (_ g.Option[R]) {
 	if !it.Valid() {
 		return
 	}
-	return g.Some(it.Cur())
+	return g.Some(it.Item())
 }
 
 func makeBtreeSet[R any](cmp func(R, R) int) btreeSet[R] {
-	return &ajwernerBtreeSet[R]{inner: btree.MakeSet(cmp)}
+	return &ajwernerBtreeSet[R]{inner: btree.NewSet(cmp)}
 }

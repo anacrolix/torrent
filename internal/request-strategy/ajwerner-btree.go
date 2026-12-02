@@ -1,23 +1,22 @@
 package requestStrategy
 
 import (
-	"github.com/anacrolix/btree"
+	"github.com/ajwerner/btree"
 )
 
 type ajwernerBtree struct {
-	btree btree.Set[PieceRequestOrderItem]
+	btree *btree.Set[PieceRequestOrderItem]
 }
 
 func (a *ajwernerBtree) Contains(item PieceRequestOrderItem) bool {
-	_, ok := a.btree.Get(item)
-	return ok
+	return a.btree.Contains(item)
 }
 
 var _ Btree = (*ajwernerBtree)(nil)
 
 func NewAjwernerBtree() *ajwernerBtree {
 	return &ajwernerBtree{
-		btree: btree.MakeSet(func(t, t2 PieceRequestOrderItem) int {
+		btree: btree.NewSet(func(t, t2 PieceRequestOrderItem) int {
 			return pieceOrderLess(&t, &t2).OrderingInt()
 		}),
 	}
@@ -30,7 +29,8 @@ func mustValue[V any](b bool, panicValue V) {
 }
 
 func (a *ajwernerBtree) Delete(item PieceRequestOrderItem) {
-	mustValue(a.btree.Delete(item), item)
+	_, removed := a.btree.Delete(item)
+	mustValue(removed, item)
 }
 
 func (a *ajwernerBtree) Add(item PieceRequestOrderItem) {
@@ -41,7 +41,7 @@ func (a *ajwernerBtree) Add(item PieceRequestOrderItem) {
 func (a *ajwernerBtree) Scan(f func(PieceRequestOrderItem) bool) {
 	it := a.btree.Iterator()
 	for it.First(); it.Valid(); it.Next() {
-		if !f(it.Cur()) {
+		if !f(it.Item()) {
 			break
 		}
 	}

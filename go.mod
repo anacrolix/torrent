@@ -4,9 +4,9 @@ go 1.27.0
 
 require (
 	github.com/RoaringBitmap/roaring/v2 v2.16.0
+	github.com/ajwerner/btree v0.3.0
 	github.com/alexflint/go-arg v1.4.3
 	github.com/anacrolix/bargle/v2 v2.0.1-0.20260901022258-5ab11f1290c9
-	github.com/anacrolix/btree v0.1.1
 	github.com/anacrolix/chansync v0.8.0
 	github.com/anacrolix/dht/v2 v2.23.1-0.20260525063928-ec3a9bd99456
 	github.com/anacrolix/envpprof v1.4.0
@@ -17,7 +17,7 @@ require (
 	github.com/anacrolix/missinggo/v2 v2.13.0
 	github.com/anacrolix/multiless v0.5.0
 	github.com/anacrolix/possum/go v0.5.0
-	github.com/anacrolix/squirrel v0.6.4
+	github.com/anacrolix/squirrel v0.6.5-0.20261202092532-abef114377f1
 	github.com/anacrolix/sync v0.5.5-0.20251119100342-d78dd1f686f1
 	github.com/anacrolix/tagflag v1.4.0
 	github.com/anacrolix/upnp v0.1.4
@@ -54,7 +54,6 @@ require (
 )
 
 require (
-	github.com/ajwerner/btree v0.0.0-20211221152037-f427b3e689c0 // indirect
 	github.com/alecthomas/atomic v0.1.0-alpha2 // indirect
 	github.com/alexflint/go-scalar v1.1.0 // indirect
 	github.com/anacrolix/backtrace v0.0.0-20221205112523-22a61db8f82e // indirect
@@ -69,7 +68,6 @@ require (
 	github.com/bits-and-blooms/bitset v1.24.2 // indirect
 	github.com/cenkalti/backoff/v5 v5.0.3 // indirect
 	github.com/ebitengine/purego v0.9.1 // indirect
-	github.com/frankban/quicktest v1.14.6 // indirect
 	github.com/go-llsqlite/crawshaw v0.5.6-0.20250312230104-194977a03421 // indirect
 	github.com/go-logr/logr v1.4.4 // indirect
 	github.com/go-logr/stdr v1.2.2 // indirect

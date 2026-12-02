@@ -27,7 +27,11 @@ func newSuperSeedTestConn(t *testing.T, tt *Torrent) *PeerConn {
 
 func TestSuperSeedOffersOnePieceUntilRedistributed(t *testing.T) {
 	cfg := TestingConfig(t)
-	cfg.DefaultStorage = storage.NewMMap(t.TempDir())
+	// Use in-memory piece completion: a completion database in the TempDir is still open when the
+	// TempDir is removed, which fails on Windows. Close the storage after the Client.
+	ci := storage.NewMMapWithCompletion(t.TempDir(), storage.NewMapPieceCompletion())
+	t.Cleanup(func() { ci.Close() })
+	cfg.DefaultStorage = ci
 	cl, err := NewClient(cfg)
 	qt.Assert(t, qt.IsNil(err))
 	t.Cleanup(func() { cl.Close() })

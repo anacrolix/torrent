@@ -1403,6 +1403,16 @@ func (pc *PeerConn) sendInitialMessages() {
 		})
 	}
 	func() {
+		if t.superSeedingActive() {
+			// BEP 16: don't reveal our pieces, offer them one at a time.
+			pc.superSeeding = true
+			if pc.fastEnabled() {
+				pc.write(pp.Message{Type: pp.HaveNone})
+				pc.wireState.SentHaveNone()
+			}
+			pc.superSeedOfferNext()
+			return
+		}
 		if pc.fastEnabled() {
 			if t.haveAllPieces() {
 				pc.write(pp.Message{Type: pp.HaveAll})

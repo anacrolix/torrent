@@ -2,6 +2,89 @@
 
 All notable changes to [anacrolix/torrent](https://github.com/anacrolix/torrent) are documented in this file.
 
+## [v1.65.0] - 2026-12-05
+
+Mostly hardening against untrusted input: storage path checks on Windows, padding files and the piece
+completion database, memory bounds on v2 file trees, `nodes`, bencode errors and WebTorrent offers,
+and several remotely triggerable panics. Also adds `Torrent.Reannounce`, fixes seeding v2 and
+hybrid torrents to libtorrent and Transmission, and stores v2 single-file torrents as single files.
+No breaking API changes.
+
+**Security:**
+
+- storage: `ToSafeFilePath` uses `filepath.IsLocal`, so on Windows a torrent named `C:` with `..`
+  file path components can no longer write outside the mmap storage directory. Absolute names are
+  refused on every OS (#1300, `6036502e`)
+- storage: on Windows, case folding (for example the Kelvin sign U+212A vs `k`) no longer lets a
+  torrent's path climb out of the data directory into a look-alike sibling (#1298, `13a33b34`)
+- storage: the file and mmap storages refuse a torrent whose files land on the piece completion
+  database (`.torrent.db` and sqlite's companion files, `.torrent.bolt.db`), which let peers'
+  data overwrite completion state (#1302, `7e175bad`)
+- storage: padding files are no longer stored, and a torrent whose existing files are the same file
+  on disk is refused. Padding marks come from the torrent, so before this a crafted torrent could
+  overwrite verified data, or read an unrelated file in the data directory a byte at a time through
+  the initial hash check (#1306, `d9e25803`)
+- BEP 52 hash requests are only answered for pieces known to be complete. Before, a magnet link's
+  author could recover the bytes of an unrelated file at a path the torrent names, and any peer
+  could crash a client with deferred or resource piece storage (#1307, `620c666e`)
+- A v2 file tree whose implied file paths would cost far more memory than the info itself is
+  refused; a 1 MB torrent could hold over 1 GiB of heap (#1301, `2700d55b`)
+- metainfo: the `nodes` list is decoded into concrete types, so a `.torrent` or a magnet `xs=`
+  source can no longer use it to allocate gigabytes (#1299, `7f2a48d4`)
+- bencode: decode errors quote at most 64 bytes of input, so a rejected key or number no longer
+  produces errors of hundreds of MiB that are kept while a metainfo source waits to retry (#1305,
+  `a0ff1732`)
+- Fix a panic when a peer announces pieces past the end of a torrent before its info arrives
+  (#1295, `300a5fb7`). Thanks to @Sahil-4555
+- Fix a panic looking up a v2 file by pieces root when the torrent has empty files, reachable from
+  any peer's hash request or reply (#1294, `25088e06`). Thanks to @Sahil-4555
+- WebTorrent: closing a data channel for an infohash the client doesn't have no longer holds the
+  Client lock, which a websocket tracker could use to freeze the client for minutes (#1303,
+  `9f5546b8`)
+- WebTorrent: `HandshakesTimeout` now applies to the BitTorrent handshake on WebRTC conns, which
+  ignore deadlines, and offers with an `offer_id` longer than 20 bytes are ignored. A remote could
+  otherwise hold unlimited idle peer conns or make the client allocate hundreds of MiB (#1304,
+  `ef4f69d1`, `97c9cacc`)
+
+**Behaviour changes:**
+
+- Padding files are read as zeroes and never written; nothing is created under `.pad` any more,
+  and existing padding files on disk are ignored. `mmapSpan.Zeroes` is added for unstored
+  segments (#1306, `d9e25803`)
+- storage: a torrent name with a leading path separator, previously placed under a non-empty
+  storage directory, is now refused (#1300, `6036502e`)
+- `metainfo.ParseMagnetV2Uri`, `TorrentSpecFromMagnetUri` and `Client.AddTorrentSpec` return an
+  error for magnets and specs without an infohash (including an all-zero v1 hash), instead of
+  panicking later in `AddTorrentOpt` (#1287, `34190707`, fixes #1242). Thanks to @MeowLuckly
+- v2 single-file torrents (a file tree with one file named after the torrent, as BEP 52 and
+  libtorrent make them) are treated as single files: `Info.IsDir` returns false, data is stored at
+  `name` rather than `name/name`, and web seeds whose URL is the file itself are no longer dropped.
+  Hybrid single-file torrents now match their v1 layout too (#1313, `4145709b`, fixes #1223)
+
+Changes:
+
+- Add `Torrent.Reannounce`, which asks the torrent's HTTP and UDP trackers for peers now, once,
+  regardless of their announce interval, like "force reannounce" in other clients (#1276,
+  `0e235272`). Thanks to @saltglass
+- Serve peer requests that run into the padding at the end of a file's last piece in v2 and hybrid
+  torrents; libtorrent and Transmission downloads from us stalled at 50 to 75% before (#1308,
+  `b23c78a9`). Thanks to @Sahil-4555
+- Message-written expvar counters are no longer double counted, and their keys are built once, so
+  writing a message doesn't allocate for them; piece priority updates are about 20% faster (#1297,
+  `58ab9a4f`). Thanks to @Sahil-4555
+- Fix a panic ("piece request order has {} and pending pieces has {N}") when completing a wanted
+  piece drops a peer that has everything: pending pieces are updated before completion callbacks
+  run (#1293, `96621c09`, fixes #1268). Thanks to @aloneangel45
+- `Torrent.KnownSwarm` holds the torrent's lock for the whole call, fixing data races and panics
+  when it's polled while peers change (#1292, `9775f5b2`, fixes #1282). Thanks to @aloneangel45
+- Fix regular tracker announces stopping for every torrent after one was dropped: the dropped
+  torrent's announce entry stayed overdue forever and stalled the announce timer (#1314,
+  `a8a19400`, fixes #1257)
+- Fix the storage package build after #1300 and #1302 crossed (#1310, `01a9bdc3`). Thanks to
+  @aloneangel45
+- Fix a flaky test that let a weakly held peer be garbage collected (#1309, `b773d28c`), and rename
+  a few newer source files to use hyphens (#1311, `b76a6c65`)
+
 ## [v1.64.0] - 2026-11-30
 
 Web seeds are their own type and `Peer` is now an alias of `PeerConn`, per-torrent rate limits,

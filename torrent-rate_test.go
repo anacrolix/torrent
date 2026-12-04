@@ -2,6 +2,7 @@ package torrent
 
 import (
 	"crypto/rand"
+	"net"
 	"os"
 	"path/filepath"
 	"testing"
@@ -24,22 +25,7 @@ const (
 // torrent.
 func rateTestTorrent(t *testing.T, dir, name string) *metainfo.MetaInfo {
 	t.Helper()
-	data := make([]byte, rateTestSize)
-	_, _ = rand.Read(data)
-	path := filepath.Join(dir, name)
-	if err := os.WriteFile(path, data, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	info := metainfo.Info{PieceLength: 32 << 10}
-	if err := info.BuildFromFilePath(path); err != nil {
-		t.Fatal(err)
-	}
-	mi := &metainfo.MetaInfo{}
-	var err error
-	if mi.InfoBytes, err = bencode.Marshal(info); err != nil {
-		t.Fatal(err)
-	}
-	return mi
+	return rateSizedTestTorrent(t, dir, name, rateTestSize)
 }
 
 // rateTestDownload has a leecher download two torrents from a seeder at
@@ -137,4 +123,140 @@ func checkRateTest(t *testing.T, limited, free time.Duration) {
 		t.Errorf("the torrent without a limit took %v, want well under the limited one's %v", free, limited)
 	}
 	t.Logf("limited %v, without a limit %v", limited, free)
+}
+
+func rateSizedTestTorrent(t *testing.T, dir, name string, size int) *metainfo.MetaInfo {
+	t.Helper()
+	data := make([]byte, size)
+	_, _ = rand.Read(data)
+	path := filepath.Join(dir, name)
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	info := metainfo.Info{PieceLength: 32 << 10}
+	if err := info.BuildFromFilePath(path); err != nil {
+		t.Fatal(err)
+	}
+	mi := &metainfo.MetaInfo{}
+	var err error
+	if mi.InfoBytes, err = bencode.Marshal(info); err != nil {
+		t.Fatal(err)
+	}
+	return mi
+}
+
+func drainDownloadLimiter(t *testing.T, rl *rate.Limiter) {
+	t.Helper()
+	for rl.Tokens() > -128<<10 {
+		res := rl.ReserveN(time.Now(), 64<<10)
+		if !res.OK() {
+			t.Fatal("failed to reserve burst from download rate limiter")
+		}
+	}
+}
+
+// Regression test for #1241: peers added while ClientConfig.DownloadRateLimiter
+// has no tokens must be dialled once the limiter refills.
+func TestPeerAddedWhileDownloadRateLimiterDrainedIsDialled(t *testing.T) {
+	seedDir := t.TempDir()
+	late := rateSizedTestTorrent(t, seedDir, "late", 128<<10)
+
+	seederCfg := TestingConfig(t)
+	seederCfg.Seed = true
+	seederCfg.DataDir = seedDir
+	seederCfg.MaxAllocPeerRequestDataPerConn = NewDefaultClientConfig().MaxAllocPeerRequestDataPerConn
+	seeder, err := NewClient(seederCfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer seeder.Close()
+
+	st, err := seeder.AddTorrent(late)
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-st.Complete().On()
+
+	leecherCfg := TestingConfig(t)
+	leecherCfg.DataDir = t.TempDir()
+	leecherCfg.DownloadRateLimiter = rate.NewLimiter(1<<20, 64<<10)
+	leecher, err := NewClient(leecherCfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer leecher.Close()
+
+	seederAddr := PeerInfo{Addr: &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: seeder.LocalPort()}}
+
+	lt, err := leecher.AddTorrent(late)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lt.DownloadAll()
+
+	drainDownloadLimiter(t, leecherCfg.DownloadRateLimiter)
+	lt.AddPeers([]PeerInfo{seederAddr})
+
+	select {
+	case <-lt.Complete().On():
+	case <-time.After(15 * time.Second):
+		st := lt.Stats()
+		t.Fatalf("torrent stalled after limiter refilled: active=%d halfOpen=%d pending=%d completed=%d tokens=%v",
+			st.ActivePeers, st.HalfOpenPeers, st.PendingPeers, lt.BytesCompleted(), leecherCfg.DownloadRateLimiter.Tokens())
+	}
+}
+
+// Regression test for #1241: a client whose DownloadRateLimiter is drained
+// must still accept incoming connections for seeding torrents.
+func TestSeedingTorrentAcceptsIncomingWhileDownloadRateLimiterDrained(t *testing.T) {
+	clientADir := t.TempDir()
+	seedOnly := rateSizedTestTorrent(t, clientADir, "seedonly", 128<<10)
+	clientACfg := TestingConfig(t)
+	clientACfg.Seed = true
+	clientACfg.DataDir = clientADir
+	clientACfg.MaxAllocPeerRequestDataPerConn = NewDefaultClientConfig().MaxAllocPeerRequestDataPerConn
+	clientACfg.DownloadRateLimiter = rate.NewLimiter(1<<20, 64<<10)
+	clientA, err := NewClient(clientACfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer clientA.Close()
+
+	sa, err := clientA.AddTorrent(seedOnly)
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-sa.Complete().On()
+
+	leecherCfg := TestingConfig(t)
+	leecherCfg.DataDir = t.TempDir()
+	leecher, err := NewClient(leecherCfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer leecher.Close()
+
+	lt, err := leecher.AddTorrent(seedOnly)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lt.DownloadAll()
+
+	drainDownloadLimiter(t, clientACfg.DownloadRateLimiter)
+	clientA.lock()
+	wantIncoming := sa.wantIncomingConns()
+	wantConns := clientA.wantConns()
+	clientA.unlock()
+	if !wantIncoming || !wantConns {
+		t.Fatalf("seeding client refused incoming connections while download limiter was drained: wantIncoming=%v wantConns=%v", wantIncoming, wantConns)
+	}
+
+	lt.AddPeers([]PeerInfo{{Addr: &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: clientA.LocalPort()}}})
+
+	select {
+	case <-lt.Complete().On():
+	case <-time.After(15 * time.Second):
+		t.Fatalf("leecher failed to download seed-only torrent while seeder's download limiter was drained (tokens=%v)",
+			clientACfg.DownloadRateLimiter.Tokens())
+	}
 }

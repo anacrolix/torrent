@@ -69,6 +69,39 @@ const NoName = "-"
 
 // This is a helper that sets Files and Pieces from a root path and its children.
 func (info *Info) BuildFromFilePath(root string) (err error) {
+	err = info.setFilesFromPath(root)
+	if err != nil {
+		return
+	}
+	err = info.GeneratePieces(openFileUnder(root))
+	if err != nil {
+		err = fmt.Errorf("error generating pieces: %s", err)
+	}
+	return
+}
+
+// BuildHybridFromFilePath is BuildFromFilePath for a hybrid (v1 and v2) torrent. See
+// Info.GenerateHybrid.
+func (info *Info) BuildHybridFromFilePath(root string) (pieceLayers map[string]string, err error) {
+	err = info.setFilesFromPath(root)
+	if err != nil {
+		return
+	}
+	pieceLayers, err = info.GenerateHybrid(openFileUnder(root))
+	if err != nil {
+		err = fmt.Errorf("error generating hybrid pieces: %w", err)
+	}
+	return
+}
+
+func openFileUnder(root string) func(fi FileInfo) (io.ReadCloser, error) {
+	return func(fi FileInfo) (io.ReadCloser, error) {
+		return os.Open(filepath.Join(root, strings.Join(fi.BestPath(), string(filepath.Separator))))
+	}
+}
+
+// Sets Name, Length or Files, and PieceLength if it's zero, from a root path and its children.
+func (info *Info) setFilesFromPath(root string) (err error) {
 	info.Name = func() string {
 		b := filepath.Base(root)
 		switch b {
@@ -122,12 +155,6 @@ func (info *Info) BuildFromFilePath(root string) (err error) {
 	})
 	if info.PieceLength == 0 {
 		info.PieceLength = ChoosePieceLength(info.TotalLength())
-	}
-	err = info.GeneratePieces(func(fi FileInfo) (io.ReadCloser, error) {
-		return os.Open(filepath.Join(root, strings.Join(fi.BestPath(), string(filepath.Separator))))
-	})
-	if err != nil {
-		err = fmt.Errorf("error generating pieces: %s", err)
 	}
 	return
 }

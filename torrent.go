@@ -88,7 +88,9 @@ type Torrent struct {
 	networkingEnabled      chansync.Flag
 	dataDownloadDisallowed chansync.Flag
 	dataUploadDisallowed   bool
-	userOnWriteChunkErr    func(error)
+	// Whether to super-seed (BEP 16) new connections while we have all the pieces. See superseed.go.
+	superSeeding        bool
+	userOnWriteChunkErr func(error)
 
 	closed chansync.SetOnce
 	// A background Context cancelled when the Torrent is closed. Added to minimize extra goroutines
@@ -2969,7 +2971,9 @@ func (t *Torrent) onPieceCompleted(piece pieceIndex) {
 	t.cancelRequestsForPiece(piece)
 	t.piece(piece).state().readerCond.Broadcast()
 	for conn := range t.conns {
-		conn.have(piece)
+		if !conn.superSeeding {
+			conn.have(piece)
+		}
 		t.maybeDropMutuallyCompletePeer(conn)
 	}
 }

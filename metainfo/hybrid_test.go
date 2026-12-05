@@ -12,6 +12,7 @@ import (
 
 	qt "github.com/go-quicktest/qt"
 
+	"github.com/anacrolix/torrent/bencode"
 	"github.com/anacrolix/torrent/merkle"
 )
 
@@ -179,4 +180,61 @@ func TestGenerateHybridRejectsFileAttrs(t *testing.T) {
 		return io.NopCloser(bytes.NewReader([]byte{0})), nil
 	})
 	qt.Check(t, qt.IsNotNil(err))
+}
+
+func generateHybridFromZeros(info *Info) (map[string]string, error) {
+	return info.GenerateHybrid(func(fi FileInfo) (io.ReadCloser, error) {
+		return io.NopCloser(io.LimitReader(zeroReader{}, fi.Length)), nil
+	})
+}
+
+type zeroReader struct{}
+
+func (zeroReader) Read(b []byte) (int, error) {
+	clear(b)
+	return len(b), nil
+}
+
+func TestGenerateHybridRejectsSingleFileAttrs(t *testing.T) {
+	info := Info{PieceLength: hybridTestPieceLength, Name: "x", Length: 1}
+	info.Attr = "x"
+	_, err := generateHybridFromZeros(&info)
+	qt.Check(t, qt.IsNotNil(err))
+}
+
+// A torrent with no data has no v2 pieces roots, so it stays v1, which keeps it valid once encoded.
+func TestGenerateHybridWithoutDataStaysV1(t *testing.T) {
+	for _, info := range []Info{
+		{PieceLength: hybridTestPieceLength, Name: "x"},
+		{PieceLength: hybridTestPieceLength, Name: "x", Files: []FileInfo{{Path: []string{"a"}}, {Path: []string{"b"}}}},
+	} {
+		pieceLayers, err := generateHybridFromZeros(&info)
+		qt.Assert(t, qt.IsNil(err))
+		qt.Check(t, qt.HasLen(pieceLayers, 0))
+		b, err := bencode.Marshal(&info)
+		qt.Assert(t, qt.IsNil(err))
+		var decoded Info
+		qt.Assert(t, qt.IsNil(bencode.Unmarshal(b, &decoded)))
+		qt.Check(t, qt.IsTrue(decoded.HasV1()))
+		qt.Check(t, qt.IsFalse(decoded.HasV2()))
+	}
+}
+
+// A directory holding one file with the directory's name has the file tree of a single-file
+// torrent, so v2 would lay it out differently than v1.
+func TestGenerateHybridRejectsDirectoryShapedLikeSingleFile(t *testing.T) {
+	info := Info{PieceLength: hybridTestPieceLength, Name: "data", Files: []FileInfo{{Length: 1, Path: []string{"data"}}}}
+	_, err := generateHybridFromZeros(&info)
+	qt.Check(t, qt.IsNotNil(err))
+}
+
+func TestGenerateHybridRejectsPaddingDirectory(t *testing.T) {
+	for _, path := range [][]string{{".pad"}, {".pad", "1"}} {
+		info := Info{PieceLength: hybridTestPieceLength, Name: "x", Files: []FileInfo{
+			{Length: 1, Path: path},
+			{Length: 1, Path: []string{"z"}},
+		}}
+		_, err := generateHybridFromZeros(&info)
+		qt.Check(t, qt.IsNotNil(err), qt.Commentf("%q", path))
+	}
 }

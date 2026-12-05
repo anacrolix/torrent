@@ -16,8 +16,12 @@ import (
 // it a hybrid torrent. Each file is read once, through open, for both the v1 and the v2 hashes.
 //
 // Files are put in v2 file tree order, and BEP 47 padding files are added to the v1 file list so
-// that every file starts on a piece boundary, as v2 requires. Files with BEP 47 attrs, including
-// existing padding files, aren't supported. PieceLength must be a power of two of at least 16 KiB.
+// that every file starts on a piece boundary, as v2 requires. Files with BEP 47 attrs, files under
+// ".pad", and a directory holding only a file of its own name (which has the v2 file tree of a
+// single-file torrent) aren't supported. PieceLength must be a power of two of at least 16 KiB.
+//
+// A torrent with no data is left v1 only, as it has no pieces roots and its encoded v1 fields would
+// be empty.
 //
 // The returned piece layers belong in MetaInfo.PieceLayers.
 func (info *Info) GenerateHybrid(open func(fi FileInfo) (io.ReadCloser, error)) (pieceLayers map[string]string, err error) {
@@ -26,12 +30,15 @@ func (info *Info) GenerateHybrid(open func(fi FileInfo) (io.ReadCloser, error)) 
 		return nil, fmt.Errorf("v2 piece length must be a power of two of at least %d, got %d", merkle.BlockSize, pieceLength)
 	}
 	single := len(info.Files) == 0
-	files := []FileInfo{{Length: info.Length}}
+	files := []FileInfo{{Length: info.Length, ExtendedFileAttrs: info.ExtendedFileAttrs}}
 	if !single {
 		files = slices.Clone(info.Files)
 		slices.SortStableFunc(files, func(a, b FileInfo) int {
 			return slices.Compare(a.BestPath(), b.BestPath())
 		})
+		if len(files) == 1 && slices.Equal(files[0].BestPath(), []string{info.Name}) {
+			return nil, fmt.Errorf("a directory holding only a file of the same name, %q, has the v2 layout of a single-file torrent", info.Name)
+		}
 	}
 	lastWithData := -1
 	for i, fi := range files {
@@ -39,9 +46,17 @@ func (info *Info) GenerateHybrid(open func(fi FileInfo) (io.ReadCloser, error)) 
 			// v2 file trees have no field to carry attrs over, and padding files are added here.
 			return nil, fmt.Errorf("file %q has attr %q, which hybrid generation doesn't support", fi.BestPath(), fi.Attr)
 		}
+		if path := fi.BestPath(); len(path) != 0 && path[0] == ".pad" {
+			return nil, fmt.Errorf("file %q is where padding files go", path)
+		}
 		if fi.Length != 0 {
 			lastWithData = i
 		}
+	}
+	if lastWithData == -1 {
+		// No file has a pieces root, and a hybrid info with no v1 data encodes as v2 only.
+		info.Pieces = nil
+		return nil, nil
 	}
 
 	h := hybridHasher{

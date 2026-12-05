@@ -6,6 +6,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -237,4 +238,34 @@ func TestGenerateHybridRejectsPaddingDirectory(t *testing.T) {
 		_, err := generateHybridFromZeros(&info)
 		qt.Check(t, qt.IsNotNil(err), qt.Commentf("%q", path))
 	}
+}
+
+// Memory use is bounded by a buffer, not by the piece length.
+func TestGenerateHybridLargePieceLengthBoundedMemory(t *testing.T) {
+	info := Info{PieceLength: 1 << 30, Name: "x", Length: 1}
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	_, err := generateHybridFromZeros(&info)
+	runtime.ReadMemStats(&after)
+	qt.Assert(t, qt.IsNil(err))
+	qt.Check(t, qt.IsTrue(after.TotalAlloc-before.TotalAlloc < 64<<20), qt.Commentf("allocated %d", after.TotalAlloc-before.TotalAlloc))
+}
+
+// Generating again over an info replaces its v2 fields and cached piece lengths.
+func TestGenerateHybridAgain(t *testing.T) {
+	info := Info{PieceLength: hybridTestPieceLength, Name: "x", Length: 1}
+	_, err := generateHybridFromZeros(&info)
+	qt.Assert(t, qt.IsNil(err))
+	info.CachePieceLengths()
+	info.Length = 2
+	_, err = generateHybridFromZeros(&info)
+	qt.Assert(t, qt.IsNil(err))
+	qt.Check(t, qt.Equals(info.Piece(0).Length(), int64(2)))
+
+	info.Length = 0
+	_, err = generateHybridFromZeros(&info)
+	qt.Assert(t, qt.IsNil(err))
+	qt.Check(t, qt.IsFalse(info.HasV2()))
+	qt.Check(t, qt.IsTrue(info.HasV1()))
+	qt.Check(t, qt.Equals(info.NumPieces(), 0))
 }

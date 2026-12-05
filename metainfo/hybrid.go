@@ -56,12 +56,13 @@ func (info *Info) GenerateHybrid(open func(fi FileInfo) (io.ReadCloser, error)) 
 	if lastWithData == -1 {
 		// No file has a pieces root, and a hybrid info with no v1 data encodes as v2 only.
 		info.Pieces = nil
+		info.setFileTree(0, FileTree{})
 		return nil, nil
 	}
 
 	h := hybridHasher{
 		pieceLength: pieceLength,
-		buf:         make([]byte, pieceLength),
+		buf:         make([]byte, min(pieceLength, 1<<16)),
 		merkle:      merkle.NewHash(),
 		pieceLayers: make(map[string]string),
 	}
@@ -92,9 +93,14 @@ func (info *Info) GenerateHybrid(open func(fi FileInfo) (io.ReadCloser, error)) 
 	if !single {
 		info.Files = v1Files
 	}
-	info.MetaVersion = 2
-	info.FileTree = fileTree
+	info.setFileTree(2, fileTree)
 	return h.pieceLayers, nil
+}
+
+func (info *Info) setFileTree(metaVersion int64, fileTree FileTree) {
+	info.MetaVersion = metaVersion
+	info.FileTree = fileTree
+	info.v2Spans = nil
 }
 
 type hybridHasher struct {
@@ -122,25 +128,34 @@ func (h *hybridHasher) hashFile(
 	}
 	defer r.Close()
 	var layer [][32]byte
+	v1 := sha1.New()
 	for remaining := fi.Length; remaining > 0; {
-		n := min(remaining, h.pieceLength)
-		data := h.buf[:n]
-		if _, err = io.ReadFull(r, data); err != nil {
-			if errors.Is(err, io.EOF) {
-				err = io.ErrUnexpectedEOF
-			}
-			return "", err
-		}
-		remaining -= n
+		pieceData := min(remaining, h.pieceLength)
+		remaining -= pieceData
+		v1.Reset()
 		h.merkle.Reset()
-		h.merkle.Write(data)
+		for left := pieceData; left > 0; {
+			chunk := h.buf[:min(left, int64(len(h.buf)))]
+			if _, err = io.ReadFull(r, chunk); err != nil {
+				if errors.Is(err, io.EOF) {
+					err = io.ErrUnexpectedEOF
+				}
+				return "", err
+			}
+			left -= int64(len(chunk))
+			v1.Write(chunk)
+			h.merkle.Write(chunk)
+		}
 		layer = append(layer, [32]byte(h.merkle.SumMinLength(nil, int(h.pieceLength))))
 		if padded {
-			clear(h.buf[n:])
-			data = h.buf
+			clear(h.buf)
+			for pad := h.pieceLength - pieceData; pad > 0; {
+				n := min(pad, int64(len(h.buf)))
+				v1.Write(h.buf[:n])
+				pad -= n
+			}
 		}
-		v1 := sha1.Sum(data)
-		*v1Pieces = append(*v1Pieces, v1[:]...)
+		*v1Pieces = v1.Sum(*v1Pieces)
 	}
 	if len(layer) == 1 {
 		// BEP 52: a file of at most one piece has no piece layer, and its root covers only its own

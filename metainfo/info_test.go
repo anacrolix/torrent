@@ -171,11 +171,19 @@ func TestV2SingleFileIsNotDir(t *testing.T) {
 		hybrid.UpvertedFiles()[0].BestPath(),
 		slices.Collect(hybrid.UpvertedV1Files())[0].BestPath()))
 
-	// One file under another name is a directory with that file in it.
+	// A single file is named by its file tree key, not Info.Name, like libtorrent does.
 	otherName := single
 	otherName.Name = "dir"
-	qt.Check(t, qt.IsTrue(otherName.IsDir()))
-	qt.Check(t, qt.DeepEquals(otherName.UpvertedFiles()[0].BestPath(), []string{"a.bin"}))
+	qt.Check(t, qt.IsFalse(otherName.IsDir()))
+	qt.Check(t, qt.Equals(otherName.BestName(), "a.bin"))
+	qt.Check(t, qt.HasLen(otherName.UpvertedFiles()[0].BestPath(), 0))
+
+	// A v1 files list makes it multi-file, under Info.Name, even with one top-level file.
+	v1Dir := single
+	v1Dir.Files = []FileInfo{{Length: 3, Path: []string{"a.bin"}}}
+	qt.Check(t, qt.IsTrue(v1Dir.IsDir()))
+	qt.Check(t, qt.Equals(v1Dir.BestName(), "a.bin"))
+	qt.Check(t, qt.DeepEquals(v1Dir.UpvertedFiles()[0].BestPath(), []string{"a.bin"}))
 
 	// So is a directory named after the torrent.
 	nested := single

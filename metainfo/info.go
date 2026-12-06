@@ -112,6 +112,7 @@ func (info *Info) setFilesFromPath(root string) (err error) {
 		}
 	}()
 	info.Files = nil
+	info.Length = 0
 	err = filepath.Walk(root, func(path string, fi os.FileInfo, err error) error {
 		if err != nil {
 			return err

@@ -269,3 +269,28 @@ func TestGenerateHybridAgain(t *testing.T) {
 	qt.Check(t, qt.IsTrue(info.HasV1()))
 	qt.Check(t, qt.Equals(info.NumPieces(), 0))
 }
+
+// BEP 52 file tree path components can't contain "/".
+func TestGenerateHybridRejectsSlashInPathComponent(t *testing.T) {
+	for _, info := range []Info{
+		{PieceLength: hybridTestPieceLength, Name: "idx/x", Length: 1},
+		{PieceLength: hybridTestPieceLength, Name: "x", Files: []FileInfo{{Length: 1, Path: []string{"a/b"}}}},
+	} {
+		_, err := generateHybridFromZeros(&info)
+		qt.Check(t, qt.IsNotNil(err), qt.Commentf("%q %q", info.Name, info.Files))
+	}
+}
+
+func TestBuildHybridFromFilePathReusedForDirectory(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "file")
+	writeRandomFile(t, file, 5)
+	dir := filepath.Join(t.TempDir(), "dir")
+	writeRandomFile(t, filepath.Join(dir, "a"), 3)
+	info := Info{PieceLength: hybridTestPieceLength}
+	_, err := info.BuildHybridFromFilePath(file)
+	qt.Assert(t, qt.IsNil(err))
+	_, err = info.BuildHybridFromFilePath(dir)
+	qt.Assert(t, qt.IsNil(err))
+	qt.Check(t, qt.Equals(info.Length, int64(0)))
+	qt.Check(t, qt.Equals(info.TotalLength(), int64(3)))
+}

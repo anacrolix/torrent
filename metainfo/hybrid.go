@@ -8,6 +8,7 @@ import (
 	"math/bits"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/anacrolix/torrent/merkle"
 )
@@ -17,8 +18,9 @@ import (
 //
 // Files are put in v2 file tree order, and BEP 47 padding files are added to the v1 file list so
 // that every file starts on a piece boundary, as v2 requires. Files with BEP 47 attrs, files under
-// ".pad", and a directory holding only a file of its own name (which has the v2 file tree of a
-// single-file torrent) aren't supported. PieceLength must be a power of two of at least 16 KiB.
+// ".pad", path components containing "/" (including a single-file Name), and a directory holding
+// only a file of its own name (which has the v2 file tree of a single-file torrent) aren't
+// supported. PieceLength must be a power of two of at least 16 KiB.
 //
 // A torrent with no data is left v1 only, as it has no pieces roots and its encoded v1 fields would
 // be empty.
@@ -40,14 +42,22 @@ func (info *Info) GenerateHybrid(open func(fi FileInfo) (io.ReadCloser, error)) 
 			return nil, fmt.Errorf("a directory holding only a file of the same name, %q, has the v2 layout of a single-file torrent", info.Name)
 		}
 	}
+	if single && containsSlash(info.Name) {
+		// The name is the file's only v2 path component.
+		return nil, fmt.Errorf("single-file name %q contains a slash", info.Name)
+	}
 	lastWithData := -1
 	for i, fi := range files {
 		if fi.Attr != "" {
 			// v2 file trees have no field to carry attrs over, and padding files are added here.
 			return nil, fmt.Errorf("file %q has attr %q, which hybrid generation doesn't support", fi.BestPath(), fi.Attr)
 		}
-		if path := fi.BestPath(); len(path) != 0 && path[0] == ".pad" {
+		path := fi.BestPath()
+		if len(path) != 0 && path[0] == ".pad" {
 			return nil, fmt.Errorf("file %q is where padding files go", path)
+		}
+		if slices.ContainsFunc(path, containsSlash) {
+			return nil, fmt.Errorf("file %q has a path component containing a slash", path)
 		}
 		if fi.Length != 0 {
 			lastWithData = i
@@ -182,4 +192,8 @@ func (ft *FileTree) insert(path []string, leaf FileTree) {
 	sub := ft.Dir[path[0]]
 	sub.insert(path[1:], leaf)
 	ft.Dir[path[0]] = sub
+}
+
+func containsSlash(s string) bool {
+	return strings.Contains(s, "/")
 }

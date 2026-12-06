@@ -18,9 +18,8 @@ import (
 //
 // Files are put in v2 file tree order, and BEP 47 padding files are added to the v1 file list so
 // that every file starts on a piece boundary, as v2 requires. Files with BEP 47 attrs, files under
-// ".pad", path components containing "/" (including a single-file Name), and a directory holding
-// only a file of its own name (which has the v2 file tree of a single-file torrent) aren't
-// supported. PieceLength must be a power of two of at least 16 KiB.
+// ".pad", and path components containing "/" (including a single-file Name) aren't supported.
+// PieceLength must be a power of two of at least 16 KiB.
 //
 // A torrent with no data is left v1 only, as it has no pieces roots and its encoded v1 fields would
 // be empty.
@@ -38,9 +37,6 @@ func (info *Info) GenerateHybrid(open func(fi FileInfo) (io.ReadCloser, error)) 
 		slices.SortStableFunc(files, func(a, b FileInfo) int {
 			return slices.Compare(a.BestPath(), b.BestPath())
 		})
-		if len(files) == 1 && slices.Equal(files[0].BestPath(), []string{info.Name}) {
-			return nil, fmt.Errorf("a directory holding only a file of the same name, %q, has the v2 layout of a single-file torrent", info.Name)
-		}
 	}
 	if single && containsSlash(info.Name) {
 		// The name is the file's only v2 path component.

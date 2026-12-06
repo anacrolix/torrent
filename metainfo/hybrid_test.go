@@ -221,12 +221,14 @@ func TestGenerateHybridWithoutDataStaysV1(t *testing.T) {
 	}
 }
 
-// A directory holding one file with the directory's name has the file tree of a single-file
-// torrent, so v2 would lay it out differently than v1.
-func TestGenerateHybridRejectsDirectoryShapedLikeSingleFile(t *testing.T) {
+// The v1 files list keeps a directory holding one file of its own name multi-file in v2 too.
+func TestGenerateHybridDirectoryHoldingFileOfSameName(t *testing.T) {
 	info := Info{PieceLength: hybridTestPieceLength, Name: "data", Files: []FileInfo{{Length: 1, Path: []string{"data"}}}}
 	_, err := generateHybridFromZeros(&info)
-	qt.Check(t, qt.IsNotNil(err))
+	qt.Assert(t, qt.IsNil(err))
+	qt.Assert(t, qt.IsTrue(info.HasV2()))
+	qt.Check(t, qt.IsTrue(info.IsDir()))
+	qt.Check(t, qt.DeepEquals(info.UpvertedFiles()[0].BestPath(), []string{"data"}))
 }
 
 func TestGenerateHybridRejectsPaddingDirectory(t *testing.T) {

@@ -4,6 +4,8 @@ import (
 	"net/url"
 	"testing"
 
+	"github.com/anacrolix/torrent/metainfo"
+
 	qt "github.com/go-quicktest/qt"
 )
 
@@ -56,4 +58,16 @@ func FuzzDefaultPathEscaper(f *testing.F) {
 	f.Fuzz(func(t *testing.T, first, second string) {
 		assertPartsUnescape(t, first+"/"+second, first, second)
 	})
+}
+
+func TestUrlForFileIndexV2SingleFileUsesFileTreeKey(t *testing.T) {
+	info := metainfo.Info{
+		Name:        "other",
+		MetaVersion: 2,
+		PieceLength: 16 << 10,
+		FileTree: metainfo.FileTree{Dir: map[string]metainfo.FileTree{
+			"a.bin": {File: metainfo.FileTreeFile{Length: 3, PiecesRoot: string(make([]byte, 32))}},
+		}},
+	}
+	qt.Check(t, qt.Equals(urlForFileIndex("http://h/", 0, &info, defaultPathEscaper), "http://h/a.bin"))
 }

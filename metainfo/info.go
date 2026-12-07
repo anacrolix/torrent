@@ -222,22 +222,27 @@ func (info *Info) IsDir() bool {
 	return len(info.Files) != 0
 }
 
-// v2Root returns the top-level file tree entry that a v2 torrent is laid out from, in place of
-// Info.Name. That is a lone top-level file when there's no v1 files list, as in libtorrent, or the
-// lone top-level entry of a hybrid whose v1 part is single-file, so a nested tree keeps the path a
-// slashed v1 name gives. Any other v2 torrent is laid out under Info.Name, like a v1 multi-file
-// torrent.
+// v2Root returns the top-level file tree entry that a v2 single-file download is laid out from, in
+// place of Info.Name. A download is single-file when there's no v1 files list and the file tree
+// holds one file, at any depth, so Info.Name is never a directory around a lone file. Any other v2
+// torrent is laid out under Info.Name, like a v1 multi-file torrent and as in libtorrent.
 func (info *Info) v2Root() (name string, ft FileTree, ok bool) {
 	if info.Files != nil || info.FileTree.NumEntries() != 1 {
+		return
+	}
+	numFiles := 0
+	info.FileTree.Walk(nil, func(_ []string, ft *FileTree) {
+		if !ft.IsDir() {
+			numFiles++
+		}
+	})
+	if numFiles != 1 {
 		return
 	}
 	for name, ft = range info.FileTree.Dir {
 		if name != FileTreePropertiesKey {
 			break
 		}
-	}
-	if ft.IsDir() && info.Length == 0 {
-		return "", FileTree{}, false
 	}
 	return name, ft, true
 }

@@ -164,11 +164,17 @@ func TestHybridSingleFileNestedTreeHasNoNamePrefix(t *testing.T) {
 	qt.Assert(t, qt.HasLen(files, 1))
 	qt.Check(t, qt.DeepEquals(files[0].BestPath(), []string{"file"}))
 
-	// Without the v1 part, it's laid out under Info.Name, like libtorrent.
+	// Without the v1 part it's still a single-file download, laid out the same way.
 	v2Only := info
 	v2Only.Length = 0
-	qt.Check(t, qt.Equals(v2Only.BestName(), "dir/file"))
-	qt.Check(t, qt.DeepEquals(v2Only.UpvertedFiles()[0].BestPath(), []string{"dir", "file"}))
+	qt.Check(t, qt.Equals(v2Only.BestName(), "dir"))
+	qt.Check(t, qt.DeepEquals(v2Only.UpvertedFiles()[0].BestPath(), []string{"file"}))
+
+	// More than one file is laid out under Info.Name, like libtorrent.
+	multi := v2Only
+	multi.FileTree = FileTree{Dir: map[string]FileTree{"dir": {Dir: map[string]FileTree{"file": file, "other": file}}}}
+	qt.Check(t, qt.Equals(multi.BestName(), "dir/file"))
+	qt.Check(t, qt.DeepEquals(multi.UpvertedFiles()[0].BestPath(), []string{"dir", "file"}))
 }
 
 func TestV2SingleFileIsNotDir(t *testing.T) {
@@ -209,11 +215,12 @@ func TestV2SingleFileIsNotDir(t *testing.T) {
 	qt.Check(t, qt.Equals(v1Dir.BestName(), "a.bin"))
 	qt.Check(t, qt.DeepEquals(v1Dir.UpvertedFiles()[0].BestPath(), []string{"a.bin"}))
 
-	// So is a directory named after the torrent.
+	// A lone nested file is laid out at its tree path, without Info.Name in front.
 	nested := single
 	nested.FileTree = FileTree{Dir: map[string]FileTree{
 		"a.bin": {Dir: map[string]FileTree{"b": file}},
 	}}
 	qt.Check(t, qt.IsTrue(nested.IsDir()))
-	qt.Check(t, qt.DeepEquals(nested.UpvertedFiles()[0].BestPath(), []string{"a.bin", "b"}))
+	qt.Check(t, qt.Equals(nested.BestName(), "a.bin"))
+	qt.Check(t, qt.DeepEquals(nested.UpvertedFiles()[0].BestPath(), []string{"b"}))
 }

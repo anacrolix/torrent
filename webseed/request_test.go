@@ -1,7 +1,9 @@
 package webseed
 
 import (
+	"io"
 	"net/url"
+	"strings"
 	"testing"
 
 	"github.com/anacrolix/torrent/metainfo"
@@ -72,15 +74,37 @@ func TestUrlForFileIndexV2SingleFileUsesFileTreeKey(t *testing.T) {
 	qt.Check(t, qt.Equals(urlForFileIndex("http://h/", 0, &info, defaultPathEscaper), "http://h/a.bin"))
 }
 
-func TestUrlForFileIndexHybridSingleFileNestedTree(t *testing.T) {
-	info := metainfo.Info{
-		Name:        "dir/file",
-		Length:      3,
-		MetaVersion: 2,
-		PieceLength: 16 << 10,
-		FileTree: metainfo.FileTree{Dir: map[string]metainfo.FileTree{"dir": {Dir: map[string]metainfo.FileTree{
-			"file": {File: metainfo.FileTreeFile{Length: 3, PiecesRoot: string(make([]byte, 32))}},
-		}}}},
+// A single-file name containing "/" is the file's path, not a directory holding it: v1-only, either
+// part of a hybrid, and v2-only torrents all give one webseed URL for it.
+func TestUrlForFileIndexSlashedSingleFileName(t *testing.T) {
+	const name = "dir/name"
+	hybrid := metainfo.Info{Name: name, Length: 3, PieceLength: 16 << 10}
+	_, err := hybrid.GenerateHybrid(func(metainfo.FileInfo) (io.ReadCloser, error) {
+		return io.NopCloser(strings.NewReader("abc")), nil
+	})
+	qt.Assert(t, qt.IsNil(err))
+	_, ok := hybrid.FileTree.Dir["dir"].Dir["name"]
+	qt.Assert(t, qt.IsTrue(ok))
+
+	v1Part := hybrid
+	v1Part.MetaVersion = 0
+	v1Part.FileTree = metainfo.FileTree{}
+	v2Part := hybrid
+	v2Part.Length = 0
+	v2Part.Pieces = nil
+	v2PartNoName := v2Part
+	v2PartNoName.Name = ""
+	for _, tc := range []struct {
+		desc string
+		info metainfo.Info
+	}{
+		{"v1-only", metainfo.Info{Name: name, Length: 3, PieceLength: 16 << 10, Pieces: hybrid.Pieces}},
+		{"hybrid", hybrid},
+		{"hybrid v1 part", v1Part},
+		{"hybrid v2 part", v2Part},
+		{"v2-only without a name", v2PartNoName},
+	} {
+		qt.Check(t, qt.IsTrue(tc.info.HasV1() != (tc.info.Length == 0)), qt.Commentf(tc.desc))
+		qt.Check(t, qt.Equals(urlForFileIndex("http://h/", 0, &tc.info, defaultPathEscaper), "http://h/dir/name"), qt.Commentf(tc.desc))
 	}
-	qt.Check(t, qt.Equals(urlForFileIndex("http://h/", 0, &info, defaultPathEscaper), "http://h/dir/file"))
 }

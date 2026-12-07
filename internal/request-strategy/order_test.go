@@ -36,7 +36,7 @@ func (testInput) MaxUnverifiedBytes() int64 { return 0 }
 // instead of checking every incomplete piece of the torrent.
 func TestGetRequestablePiecesStopsAtUnwantedPieces(t *testing.T) {
 	ih := unique.Make(metainfo.Hash{})
-	pro := NewPieceOrder(NewAjwernerBtree(), 0)
+	pro := NewPieceOrder(NewBtypeBtree(), 0)
 	for i := range 1000 {
 		priority := types.PiecePriorityNone
 		if i >= 500 && i < 503 {
@@ -62,7 +62,7 @@ func TestGetRequestablePiecesStopsAtUnwantedPieces(t *testing.T) {
 // A streamed torrent: tens of thousands of incomplete pieces, with only a reader's window wanted.
 func BenchmarkGetRequestablePiecesStreaming(b *testing.B) {
 	ih := unique.Make(metainfo.Hash{})
-	pro := NewPieceOrder(NewAjwernerBtree(), 0)
+	pro := NewPieceOrder(NewBtypeBtree(), 0)
 	for i := range 20000 {
 		priority := types.PiecePriorityNone
 		if i >= 10000 && i < 10016 {

@@ -107,7 +107,7 @@ func BenchmarkPieceRequestOrder(b *testing.B) {
 			)
 		})
 	})
-	b.Run("AjwernerBtree", func(b *testing.B) {
-		benchmarkPieceRequestOrder(b, NewAjwernerBtree, func(index int) {}, numPieces)
+	b.Run("BtypeBtree", func(b *testing.B) {
+		benchmarkPieceRequestOrder(b, NewBtypeBtree, func(index int) {}, numPieces)
 	})
 }

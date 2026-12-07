@@ -6,7 +6,6 @@ require (
 	github.com/RoaringBitmap/roaring/v2 v2.16.0
 	github.com/alexflint/go-arg v1.4.3
 	github.com/anacrolix/bargle/v2 v2.0.1-0.20260901022258-5ab11f1290c9
-	github.com/anacrolix/btree v0.1.1
 	github.com/anacrolix/chansync v0.8.0
 	github.com/anacrolix/dht/v2 v2.23.1-0.20260525063928-ec3a9bd99456
 	github.com/anacrolix/envpprof v1.4.0
@@ -43,6 +42,7 @@ require (
 	github.com/prometheus/client_golang v1.12.2
 	github.com/protolambda/ctxlock v0.1.0
 	github.com/tidwall/btree v1.8.1
+	github.com/tidwall/btype v0.5.0
 	go.etcd.io/bbolt v1.3.6
 	go.opentelemetry.io/otel v1.45.0
 	go.opentelemetry.io/otel/trace v1.45.0

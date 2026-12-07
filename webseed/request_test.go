@@ -71,3 +71,16 @@ func TestUrlForFileIndexV2SingleFileUsesFileTreeKey(t *testing.T) {
 	}
 	qt.Check(t, qt.Equals(urlForFileIndex("http://h/", 0, &info, defaultPathEscaper), "http://h/a.bin"))
 }
+
+func TestUrlForFileIndexHybridSingleFileNestedTree(t *testing.T) {
+	info := metainfo.Info{
+		Name:        "dir/file",
+		Length:      3,
+		MetaVersion: 2,
+		PieceLength: 16 << 10,
+		FileTree: metainfo.FileTree{Dir: map[string]metainfo.FileTree{"dir": {Dir: map[string]metainfo.FileTree{
+			"file": {File: metainfo.FileTreeFile{Length: 3, PiecesRoot: string(make([]byte, 32))}},
+		}}}},
+	}
+	qt.Check(t, qt.Equals(urlForFileIndex("http://h/", 0, &info, defaultPathEscaper), "http://h/dir/file"))
+}

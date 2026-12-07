@@ -274,12 +274,31 @@ func TestGenerateHybridAgain(t *testing.T) {
 
 // BEP 52 file tree path components can't contain "/".
 func TestGenerateHybridRejectsSlashInPathComponent(t *testing.T) {
-	for _, info := range []Info{
-		{PieceLength: hybridTestPieceLength, Name: "idx/x", Length: 1},
-		{PieceLength: hybridTestPieceLength, Name: "x", Files: []FileInfo{{Length: 1, Path: []string{"a/b"}}}},
-	} {
+	info := Info{PieceLength: hybridTestPieceLength, Name: "x", Files: []FileInfo{{Length: 1, Path: []string{"a/b"}}}}
+	_, err := generateHybridFromZeros(&info)
+	qt.Check(t, qt.IsNotNil(err))
+}
+
+// A single-file name with slashes becomes a nested v2 file tree, laid out at the same path.
+func TestGenerateHybridNestsSlashedSingleFileName(t *testing.T) {
+	info := Info{PieceLength: hybridTestPieceLength, Name: "idx/a/x.ef", Length: 1}
+	_, err := generateHybridFromZeros(&info)
+	qt.Assert(t, qt.IsNil(err))
+	qt.Assert(t, qt.IsTrue(info.HasV2()))
+	qt.Check(t, qt.Equals(info.Name, "idx/a/x.ef"))
+	_, ok := info.FileTree.Dir["idx"].Dir["a"].Dir["x.ef"]
+	qt.Check(t, qt.IsTrue(ok))
+	qt.Check(t, qt.Equals(info.BestName(), "idx"))
+	files := info.UpvertedFiles()
+	qt.Assert(t, qt.HasLen(files, 1))
+	qt.Check(t, qt.DeepEquals(files[0].BestPath(), []string{"a", "x.ef"}))
+}
+
+func TestGenerateHybridRejectsEmptyNameComponent(t *testing.T) {
+	for _, name := range []string{"/x", "x/", "a//x", "a/./x", "a/../x"} {
+		info := Info{PieceLength: hybridTestPieceLength, Name: name, Length: 1}
 		_, err := generateHybridFromZeros(&info)
-		qt.Check(t, qt.IsNotNil(err), qt.Commentf("%q %q", info.Name, info.Files))
+		qt.Check(t, qt.IsNotNil(err), qt.Commentf("%q", name))
 	}
 }
 

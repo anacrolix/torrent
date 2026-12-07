@@ -213,8 +213,8 @@ func (info *Info) NumPieces() (num int) {
 // Whether all files share the same top-level directory name. If they don't, Info.Name is usually used.
 func (info *Info) IsDir() bool {
 	if info.HasV2() {
-		if _, _, ok := info.v2SingleFile(); ok {
-			return false
+		if _, ft, ok := info.v2Root(); ok {
+			return ft.IsDir()
 		}
 		return info.FileTree.IsDir()
 	}
@@ -222,10 +222,12 @@ func (info *Info) IsDir() bool {
 	return len(info.Files) != 0
 }
 
-// A v2 torrent is single-file when its file tree holds only a file and there's no v1 files list.
-// The file is named by its file tree key, not Info.Name, as in libtorrent. Any other v2 torrent is
-// laid out under Info.Name, like a v1 multi-file torrent, so hybrid v1 and v2 files agree.
-func (info *Info) v2SingleFile() (name string, ft FileTree, ok bool) {
+// v2Root returns the top-level file tree entry that a v2 torrent is laid out from, in place of
+// Info.Name. That is a lone top-level file when there's no v1 files list, as in libtorrent, or the
+// lone top-level entry of a hybrid whose v1 part is single-file, so a nested tree keeps the path a
+// slashed v1 name gives. Any other v2 torrent is laid out under Info.Name, like a v1 multi-file
+// torrent.
+func (info *Info) v2Root() (name string, ft FileTree, ok bool) {
 	if info.Files != nil || info.FileTree.NumEntries() != 1 {
 		return
 	}
@@ -234,7 +236,7 @@ func (info *Info) v2SingleFile() (name string, ft FileTree, ok bool) {
 			break
 		}
 	}
-	if ft.IsDir() {
+	if ft.IsDir() && info.Length == 0 {
 		return "", FileTree{}, false
 	}
 	return name, ft, true
@@ -250,8 +252,8 @@ func (info *Info) UpvertedFiles() (files []FileInfo) {
 // is a helper to avoid having to conditionally handle single and multi-file torrent infos.
 func (info *Info) UpvertedFilesIter() iter.Seq[FileInfo] {
 	if info.HasV2() {
-		if _, ft, ok := info.v2SingleFile(); ok {
-			// Like a v1 single-file torrent, the file has no path of its own: BestName is its name.
+		if _, ft, ok := info.v2Root(); ok {
+			// Paths are relative to the root, which BestName names.
 			return ft.upvertedFiles(info.PieceLength)
 		}
 		return info.FileTree.upvertedFiles(info.PieceLength)
@@ -288,7 +290,7 @@ func (info *Info) Piece(index int) Piece {
 
 func (info *Info) BestName() string {
 	if info.HasV2() {
-		if name, _, ok := info.v2SingleFile(); ok {
+		if name, _, ok := info.v2Root(); ok {
 			return name
 		}
 	}

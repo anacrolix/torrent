@@ -147,6 +147,30 @@ func TestBuildFromFilePathFollowsFileSymlinks(t *testing.T) {
 	}
 }
 
+// A hybrid whose v1 part is single-file lays out its v2 file tree without Info.Name in front, so a
+// nested tree keeps the path a slashed v1 name gives.
+func TestHybridSingleFileNestedTreeHasNoNamePrefix(t *testing.T) {
+	file := FileTree{File: FileTreeFile{Length: 3, PiecesRoot: string(make([]byte, 32))}}
+	info := Info{
+		Name:        "dir/file",
+		Length:      3,
+		MetaVersion: 2,
+		PieceLength: 16 << 10,
+		FileTree:    FileTree{Dir: map[string]FileTree{"dir": {Dir: map[string]FileTree{"file": file}}}},
+	}
+	qt.Check(t, qt.Equals(info.BestName(), "dir"))
+	qt.Check(t, qt.IsTrue(info.IsDir()))
+	files := info.UpvertedFiles()
+	qt.Assert(t, qt.HasLen(files, 1))
+	qt.Check(t, qt.DeepEquals(files[0].BestPath(), []string{"file"}))
+
+	// Without the v1 part, it's laid out under Info.Name, like libtorrent.
+	v2Only := info
+	v2Only.Length = 0
+	qt.Check(t, qt.Equals(v2Only.BestName(), "dir/file"))
+	qt.Check(t, qt.DeepEquals(v2Only.UpvertedFiles()[0].BestPath(), []string{"dir", "file"}))
+}
+
 func TestV2SingleFileIsNotDir(t *testing.T) {
 	file := FileTree{File: FileTreeFile{Length: 3, PiecesRoot: string(make([]byte, 32))}}
 	single := Info{

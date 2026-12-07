@@ -18,7 +18,8 @@ import (
 //
 // Files are put in v2 file tree order, and BEP 47 padding files are added to the v1 file list so
 // that every file starts on a piece boundary, as v2 requires. Files with BEP 47 attrs, files under
-// ".pad", and path components containing "/" (including a single-file Name) aren't supported.
+// ".pad", and path components containing "/" aren't supported. A single-file Name containing "/"
+// nests the file in the v2 file tree, which is laid out at the same path.
 // PieceLength must be a power of two of at least 16 KiB.
 //
 // A torrent with no data is left v1 only, as it has no pieces roots and its encoded v1 fields would
@@ -38,9 +39,10 @@ func (info *Info) GenerateHybrid(open func(fi FileInfo) (io.ReadCloser, error)) 
 			return slices.Compare(a.BestPath(), b.BestPath())
 		})
 	}
-	if single && containsSlash(info.Name) {
-		// The name is the file's only v2 path component.
-		return nil, fmt.Errorf("single-file name %q contains a slash", info.Name)
+	// A slashed single-file name nests the file in the v2 file tree.
+	singlePath := strings.Split(info.Name, "/")
+	if single && slices.ContainsFunc(singlePath, func(c string) bool { return c == "" || c == "." || c == ".." }) {
+		return nil, fmt.Errorf("single-file name %q has an empty, \".\" or \"..\" path component", info.Name)
 	}
 	lastWithData := -1
 	for i, fi := range files {
@@ -83,7 +85,7 @@ func (info *Info) GenerateHybrid(open func(fi FileInfo) (io.ReadCloser, error)) 
 		}
 		leaf := FileTree{File: FileTreeFile{Length: fi.Length, PiecesRoot: piecesRoot}}
 		if single {
-			fileTree.Dir = map[string]FileTree{info.Name: leaf}
+			fileTree.insert(singlePath, leaf)
 			break
 		}
 		fileTree.insert(fi.BestPath(), leaf)

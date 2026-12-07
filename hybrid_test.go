@@ -1,6 +1,7 @@
 package torrent
 
 import (
+	"io"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
@@ -50,4 +51,33 @@ func TestHybridTorrentFromFilePathVerifies(t *testing.T) {
 		qt.Check(t, qt.Equals(tt.BytesCompleted(), tt.Length()))
 		cl.Close()
 	}
+}
+
+// A hybrid single-file torrent with a slashed name finds its data at the path v1 gives it.
+func TestHybridSlashedSingleFileNameVerifies(t *testing.T) {
+	const name = "idx/x.ef"
+	dir := t.TempDir()
+	path := filepath.Join(dir, filepath.FromSlash(name))
+	data := make([]byte, 3<<16+5)
+	_, _ = rand.NewChaCha8([32]byte{}).Read(data)
+	qt.Assert(t, qt.IsNil(os.MkdirAll(filepath.Dir(path), 0o755)))
+	qt.Assert(t, qt.IsNil(os.WriteFile(path, data, 0o644)))
+	info := metainfo.Info{PieceLength: 1 << 16, Name: name, Length: int64(len(data))}
+	pieceLayers, err := info.GenerateHybrid(func(metainfo.FileInfo) (io.ReadCloser, error) { return os.Open(path) })
+	qt.Assert(t, qt.IsNil(err))
+	infoBytes, err := bencode.Marshal(&info)
+	qt.Assert(t, qt.IsNil(err))
+
+	cfg := TestingConfig(t)
+	cfg.DataDir = dir
+	cfg.DefaultStorage = storage.NewFileOpts(storage.NewFileClientOpts{ClientBaseDir: dir})
+	cl, err := NewClient(cfg)
+	qt.Assert(t, qt.IsNil(err))
+	defer cl.Close()
+	tt, err := cl.AddTorrent(&metainfo.MetaInfo{InfoBytes: infoBytes, PieceLayers: pieceLayers})
+	qt.Assert(t, qt.IsNil(err))
+	<-tt.GotInfo()
+	qt.Assert(t, qt.IsTrue(tt.Info().HasV2()))
+	qt.Assert(t, qt.IsNil(tt.VerifyData()))
+	qt.Check(t, qt.Equals(tt.BytesCompleted(), tt.Length()))
 }

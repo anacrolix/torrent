@@ -108,6 +108,15 @@ func bigIntFromString(s string) *big.Int {
 	return bi
 }
 
+func TestMarshalEmbeddedNonStruct(t *testing.T) {
+	type Count int
+	var b []byte
+	var err error
+	qt.Assert(t, qt.Not(qt.PanicMatches(func() { b, err = Marshal(struct{ Count }{1}) }, ".*")))
+	qt.Check(t, qt.IsNil(err))
+	qt.Check(t, qt.Equals(string(b), "d5:Counti1ee"))
+}
+
 func TestRandomEncode(t *testing.T) {
 	for _, test := range random_encode_tests {
 		data, err := Marshal(test.value)

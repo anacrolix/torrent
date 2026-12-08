@@ -24,7 +24,7 @@ func addV2MultiPiece(t *testing.T, prepare func(data []byte) []byte) (*Client, *
 	if prepare != nil {
 		data = prepare(data)
 	}
-	path := filepath.Join(dir, "v2multi", "data.bin")
+	path := filepath.Join(dir, "data.bin")
 	qt.Assert(t, qt.IsNil(os.MkdirAll(filepath.Dir(path), 0o755)))
 	qt.Assert(t, qt.IsNil(os.WriteFile(path, data, 0o644)))
 

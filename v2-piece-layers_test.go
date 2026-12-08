@@ -22,8 +22,7 @@ func TestAddV2TorrentWithPieceLayersAndDataOnDisk(t *testing.T) {
 	dir := t.TempDir()
 	data, err := os.ReadFile("testdata/v2-multi-piece/data.bin")
 	qt.Assert(t, qt.IsNil(err))
-	qt.Assert(t, qt.IsNil(os.MkdirAll(filepath.Join(dir, "v2multi"), 0o755)))
-	qt.Assert(t, qt.IsNil(os.WriteFile(filepath.Join(dir, "v2multi", "data.bin"), data, 0o644)))
+	qt.Assert(t, qt.IsNil(os.WriteFile(filepath.Join(dir, "data.bin"), data, 0o644)))
 
 	cfg := TestingConfig(t)
 	cfg.DataDir = dir

@@ -16,7 +16,7 @@ const FileTreePropertiesKey = ""
 
 type FileTreeFile struct {
 	Length     int64  `bencode:"length"`
-	PiecesRoot string `bencode:"pieces root"`
+	PiecesRoot string `bencode:"pieces root,omitempty"`
 }
 
 // The fields here don't need bencode tags as the marshalling is done manually.

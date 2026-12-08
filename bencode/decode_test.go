@@ -181,6 +181,34 @@ func TestUnmarshalSkipsUnexportedFields(t *testing.T) {
 	}
 }
 
+func TestUnmarshalNilUnexportedEmbeddedPointer(t *testing.T) {
+	type hidden struct{ X int }
+	var v struct{ *hidden }
+	var err error
+	qt.Assert(t, qt.Not(qt.PanicMatches(func() { err = Unmarshal([]byte("d1:Xi1ee"), &v) }, ".*")))
+	var fieldErr *UnmarshalFieldError
+	qt.Check(t, qt.ErrorAs(err, &fieldErr))
+	qt.Check(t, qt.IsNil(v.hidden))
+
+	v.hidden = &hidden{}
+	qt.Assert(t, qt.IsNil(Unmarshal([]byte("d1:Xi1ee"), &v)))
+	qt.Check(t, qt.Equals(v.X, 1))
+}
+
+func TestUnmarshalEmbeddedNonStruct(t *testing.T) {
+	type Count int
+	type hiddenCount int
+	var v struct {
+		Count
+		hiddenCount
+	}
+	var err error
+	qt.Assert(t, qt.Not(qt.PanicMatches(func() { err = Unmarshal([]byte("d5:Counti1e11:hiddenCounti2ee"), &v) }, ".*")))
+	qt.Check(t, qt.IsNil(err))
+	qt.Check(t, qt.Equals(v.Count, 1))
+	qt.Check(t, qt.Equals(v.hiddenCount, 0))
+}
+
 // Test unmarshalling []byte into something that has the same kind but
 // different type.
 func TestDecodeCustomSlice(t *testing.T) {

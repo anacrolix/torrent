@@ -391,11 +391,7 @@ func parseStructFields(struct_ reflect.Type, index []int, each func(key string, 
 	for i, n := 0, struct_.NumField(); i < n; i++ {
 		f := struct_.Field(i)
 		fieldIndex := append(index[:len(index):len(index)], i)
-		if f.Anonymous {
-			t := f.Type
-			if t.Kind() == reflect.Pointer {
-				t = t.Elem()
-			}
+		if t, ok := embeddedStruct(f); ok {
 			parseStructFields(t, fieldIndex, each)
 			continue
 		}
@@ -427,18 +423,22 @@ func getStructFields(struct_ reflect.Type) map[string]dictField {
 	return actual.(map[string]dictField)
 }
 
-// Returns the struct field at index, allocating any nil embedded struct pointers on the way.
-func fieldByIndexAlloc(v reflect.Value, index []int) reflect.Value {
+// Returns the struct field at index, allocating any nil embedded struct pointers on the way, or the
+// index of one that is unexported and cannot be set.
+func fieldByIndexAlloc(v reflect.Value, index []int) (reflect.Value, []int) {
 	for i, x := range index {
 		if i > 0 && v.Kind() == reflect.Pointer {
 			if v.IsNil() {
+				if !v.CanSet() {
+					return reflect.Value{}, index[:i]
+				}
 				v.Set(reflect.New(v.Type().Elem()))
 			}
 			v = v.Elem()
 		}
 		v = v.Field(x)
 	}
-	return v
+	return v, nil
 }
 
 func (d *Decoder) parseDict(v reflect.Value) error {
@@ -533,7 +533,10 @@ func (d *Decoder) parseDictStruct(v reflect.Value) error {
 			}
 			continue
 		}
-		fv := fieldByIndexAlloc(v, df.Index)
+		fv, unset := fieldByIndexAlloc(v, df.Index)
+		if unset != nil {
+			return &UnmarshalFieldError{Key: df.Key, Type: v.Type(), Field: v.Type().FieldByIndex(unset)}
+		}
 		// Decode straight into the field if it's still zero, which is equivalent to decoding into
 		// a new value and then assigning it, but saves an allocation. Otherwise (a duplicate key, or
 		// a non-empty target), use a fresh value so the result is the same as for a zero target.

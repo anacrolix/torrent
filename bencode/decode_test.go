@@ -158,6 +158,29 @@ func TestIgnoreUnmarshalTypeError(t *testing.T) {
 	qt.Check(t, qt.Equals(s.Ignore, 42))
 }
 
+func TestUnmarshalSkipsUnexportedFields(t *testing.T) {
+	type withUnexported struct {
+		A    int
+		list []int
+		num  int
+		str  string `bencode:"s"`
+	}
+	for _, input := range []string{
+		"d1:Ai1e4:listli1eee",
+		"d1:Ai1e3:numi2ee",
+		"d1:Ai1e1:s1:xe",
+	} {
+		var v withUnexported
+		var err error
+		qt.Check(t, qt.Not(qt.PanicMatches(func() { err = Unmarshal([]byte(input), &v) }, ".*")), qt.Commentf("%q", input))
+		qt.Check(t, qt.IsNil(err), qt.Commentf("%q", input))
+		qt.Check(t, qt.Equals(v.A, 1), qt.Commentf("%q", input))
+		qt.Check(t, qt.IsNil(v.list), qt.Commentf("%q", input))
+		qt.Check(t, qt.Equals(v.num, 0), qt.Commentf("%q", input))
+		qt.Check(t, qt.Equals(v.str, ""), qt.Commentf("%q", input))
+	}
+}
+
 // Test unmarshalling []byte into something that has the same kind but
 // different type.
 func TestDecodeCustomSlice(t *testing.T) {

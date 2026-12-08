@@ -33,7 +33,10 @@ func (d *dummy) MarshalBencode() ([]byte, error) {
 	return b.Bytes(), nil
 }
 
+type Count int
+
 var random_encode_tests = []random_encode_test{
+	{struct{ Count }{1}, "d5:Counti1ee"},
 	{int(10), "i10e"},
 	{uint(10), "i10e"},
 	{"hello, world", "12:hello, world"},
@@ -106,15 +109,6 @@ func bigIntFromString(s string) *big.Int {
 		panic(s)
 	}
 	return bi
-}
-
-func TestMarshalEmbeddedNonStruct(t *testing.T) {
-	type Count int
-	var b []byte
-	var err error
-	qt.Assert(t, qt.Not(qt.PanicMatches(func() { b, err = Marshal(struct{ Count }{1}) }, ".*")))
-	qt.Check(t, qt.IsNil(err))
-	qt.Check(t, qt.Equals(string(b), "d5:Counti1ee"))
 }
 
 func TestRandomEncode(t *testing.T) {

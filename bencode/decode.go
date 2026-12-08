@@ -399,6 +399,9 @@ func parseStructFields(struct_ reflect.Type, index []int, each func(key string, 
 			parseStructFields(t, fieldIndex, each)
 			continue
 		}
+		if !f.IsExported() {
+			continue
+		}
 		tagStr := f.Tag.Get("bencode")
 		if tagStr == "-" {
 			continue

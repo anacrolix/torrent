@@ -135,7 +135,10 @@ func TestCompletionOfFileGrownAfterComplete(t *testing.T) {
 		qt.Assert(t, qt.IsNil(err))
 		qt.Assert(t, qt.IsNil(ps.MarkComplete()))
 	}
-	f, err := os.OpenFile(filepath.Join(dir, "a"), os.O_APPEND|os.O_WRONLY, 0)
+	path := filepath.Join(dir, "a")
+	// Completed files are made read-only.
+	qt.Assert(t, qt.IsNil(os.Chmod(path, 0o644)))
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
 	qt.Assert(t, qt.IsNil(err))
 	_, err = f.Write([]byte{0})
 	qt.Assert(t, qt.IsNil(err))

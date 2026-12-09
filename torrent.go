@@ -2873,9 +2873,9 @@ func (t *Torrent) pieceHashed(piece pieceIndex, passed bool, hashIoErr error) {
 		storagePiece := p.Storage()
 		t.unlockDomain()
 		s.race++
-		err := storagePiece.MarkComplete()
-		if err != nil {
-			t.slogger().Error("error marking piece complete", "piece", piece, "err", err)
+		markErr := storagePiece.MarkComplete()
+		if markErr != nil {
+			t.slogger().Error("error marking piece complete", "piece", piece, "err", markErr)
 		}
 		t.lockDomain()
 
@@ -2883,7 +2883,12 @@ func (t *Torrent) pieceHashed(piece pieceIndex, passed bool, hashIoErr error) {
 			return
 		}
 		t.pendAllChunkSpecs(piece)
-		t.setPieceCompletion(piece, g.Some(true))
+		if markErr != nil {
+			// Storage can refuse data that hashed correctly, so ask it rather than assume.
+			t.setPieceCompletionFromStorage(piece)
+		} else {
+			t.setPieceCompletion(piece, g.Some(true))
+		}
 	} else {
 		if len(s.dirtiers) != 0 && p.allChunksDirty() && hashIoErr == nil {
 			// Peers contributed to all the data for this piece hash failure, and the failure was

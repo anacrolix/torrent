@@ -99,6 +99,10 @@ type PeerConn struct {
 	// BEP 52
 	v2 bool
 
+	// BEP 16. We only tell the peer about one piece at a time (superSeedOffer), see superseed.go.
+	superSeeding   bool
+	superSeedOffer g.Option[pieceIndex]
+
 	// A string that should identify the PeerConn's net.Conn endpoints. The net.Conn could
 	// be wrapping WebRTC, uTP, or TCP etc. Used in writing the conn status for peers.
 	connString string
@@ -1678,6 +1682,7 @@ func (pc *PeerConn) bitExtensionEnabled(bit pp.ExtensionBit) bool {
 }
 
 func (cn *PeerConn) peerPiecesChanged() {
+	cn.t.superSeedUpdate()
 	cn.t.maybeDropMutuallyCompletePeer(cn)
 }
 

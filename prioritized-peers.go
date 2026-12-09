@@ -1,12 +1,13 @@
 package torrent
 
 import (
+	"cmp"
 	"hash/maphash"
 	"net/netip"
 	"strconv"
 	"strings"
 
-	"github.com/google/btree"
+	bbtree "github.com/anacrolix/go-bbtree"
 )
 
 // Peers are stored with their priority at insertion. Their priority may
@@ -17,15 +18,33 @@ type prioritizedPeersItem struct {
 	p        PeerInfo
 }
 
-func (me prioritizedPeersItem) Less(than btree.Item) bool {
-	other := than.(prioritizedPeersItem)
-	if me.p.Trusted != other.p.Trusted {
-		return !me.p.Trusted && other.p.Trusted
+// The ordered part of a prioritizedPeersItem: untrusted before trusted, then by priority, then by
+// address hash.
+type prioritizedPeersKey struct {
+	trusted  bool
+	prio     peerPriority
+	addrHash int64
+}
+
+func (me prioritizedPeersItem) key() prioritizedPeersKey {
+	return prioritizedPeersKey{
+		trusted:  me.p.Trusted,
+		prio:     me.prio,
+		addrHash: me.addrHash,
 	}
-	if me.prio != other.prio {
-		return me.prio < other.prio
+}
+
+func comparePrioritizedPeersKeys(a, b prioritizedPeersKey) int {
+	if a.trusted != b.trusted {
+		if b.trusted {
+			return -1
+		}
+		return 1
 	}
-	return me.addrHash < other.addrHash
+	if c := cmp.Compare(a.prio, b.prio); c != 0 {
+		return c
+	}
+	return cmp.Compare(a.addrHash, b.addrHash)
 }
 
 var hashSeed = maphash.MakeSeed()
@@ -76,15 +95,21 @@ func writeIPPortAddrStringHash(h *maphash.Hash, addr ipPortAddr) {
 }
 
 type prioritizedPeers struct {
-	om      *btree.BTree
+	om      *bbtree.Map[prioritizedPeersKey, PeerInfo]
 	getPrio func(PeerInfo) peerPriority
 }
 
+func newPrioritizedPeers(getPrio func(PeerInfo) peerPriority) prioritizedPeers {
+	return prioritizedPeers{
+		om:      bbtree.NewFunc[prioritizedPeersKey, PeerInfo](comparePrioritizedPeersKeys),
+		getPrio: getPrio,
+	}
+}
+
 func (me *prioritizedPeers) Each(f func(PeerInfo)) {
-	me.om.Ascend(func(i btree.Item) bool {
-		f(i.(prioritizedPeersItem).p)
-		return true
-	})
+	for _, p := range me.om.All() {
+		f(p)
+	}
 }
 
 func (me *prioritizedPeers) Len() int {
@@ -96,30 +121,40 @@ func (me *prioritizedPeers) Len() int {
 
 // Returns true if a peer is replaced.
 func (me *prioritizedPeers) Add(p PeerInfo) bool {
-	return me.om.ReplaceOrInsert(newPrioritizedPeersItem(me.getPrio(p), p)) != nil
+	_, ok := me.AddReturningReplacedPeer(p)
+	return ok
 }
 
 // Returns true if a peer is replaced.
 func (me *prioritizedPeers) AddReturningReplacedPeer(p PeerInfo) (ret PeerInfo, ok bool) {
-	item := me.om.ReplaceOrInsert(newPrioritizedPeersItem(me.getPrio(p), p))
-	if item == nil {
-		return
+	item := newPrioritizedPeersItem(me.getPrio(p), p)
+	return me.om.Set(item.key(), p)
+}
+
+// Deletes the entry the iterator is at and returns it.
+func (me *prioritizedPeers) deleteAt(it *bbtree.Iter[prioritizedPeersKey, PeerInfo]) prioritizedPeersItem {
+	key := it.Key()
+	ret := prioritizedPeersItem{
+		prio:     key.prio,
+		addrHash: key.addrHash,
+		p:        it.Value(),
 	}
-	ret = item.(prioritizedPeersItem).p
-	ok = true
-	return
+	me.om.Delete(key)
+	return ret
 }
 
 func (me *prioritizedPeers) DeleteMin() (ret prioritizedPeersItem, ok bool) {
-	i := me.om.DeleteMin()
-	if i == nil {
+	it := me.om.Iter()
+	if !it.First() {
 		return
 	}
-	ret = i.(prioritizedPeersItem)
-	ok = true
-	return
+	return me.deleteAt(&it), true
 }
 
 func (me *prioritizedPeers) PopMax() PeerInfo {
-	return me.om.DeleteMax().(prioritizedPeersItem).p
+	it := me.om.Iter()
+	if !it.Last() {
+		panic("no peers")
+	}
+	return me.deleteAt(&it).p
 }

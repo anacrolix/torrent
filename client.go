@@ -35,7 +35,6 @@ import (
 	"github.com/anacrolix/sync"
 	"github.com/cespare/xxhash/v2"
 	"github.com/dustin/go-humanize"
-	gbtree "github.com/google/btree"
 
 	"github.com/anacrolix/torrent/internal/amortize"
 	"github.com/anacrolix/torrent/internal/extracmp"
@@ -1563,13 +1562,10 @@ func (cl *Client) newTorrentOpt(opts AddTorrentOpts) (t *Torrent) {
 		domain:     cl.newLockDomain(),
 		infoHash:   v1InfoHash,
 		infoHashV2: opts.InfoHashV2,
-		peers: prioritizedPeers{
-			om: gbtree.New(32),
-			getPrio: func(p PeerInfo) peerPriority {
-				ipPort := p.addr()
-				return bep40PriorityIgnoreError(cl.publicAddr(ipPort.IP), ipPort)
-			},
-		},
+		peers: newPrioritizedPeers(func(p PeerInfo) peerPriority {
+			ipPort := p.addr()
+			return bep40PriorityIgnoreError(cl.publicAddr(ipPort.IP), ipPort)
+		}),
 		conns: make(map[*PeerConn]struct{}, 2*cl.config.EstablishedConnsPerTorrent),
 
 		storageOpener:       storageClient,

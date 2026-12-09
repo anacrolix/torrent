@@ -12,8 +12,6 @@ func benchmarkPieceRequestOrder[B Btree](
 	b *testing.B,
 	// Initialize the next run, and return a Btree
 	newBtree func() B,
-	// Set any path hinting for the specified piece
-	hintForPiece func(index int),
 	numPieces int,
 ) {
 	b.ReportAllocs()
@@ -27,7 +25,6 @@ func benchmarkPieceRequestOrder[B Btree](
 					Index:    i,
 					InfoHash: zeroHashHandle,
 				}
-				hintForPiece(i)
 				m(key)
 			}
 		}
@@ -71,43 +68,9 @@ func benchmarkPieceRequestOrder[B Btree](
 	}
 }
 
-func zero[T any](t *T) {
-	var zt T
-	*t = zt
-}
-
 func BenchmarkPieceRequestOrder(b *testing.B) {
 	const numPieces = 2000
-	b.Run("TidwallBtree", func(b *testing.B) {
-		b.Run("NoPathHints", func(b *testing.B) {
-			benchmarkPieceRequestOrder(b, NewTidwallBtree, func(int) {}, numPieces)
-		})
-		b.Run("SharedPathHint", func(b *testing.B) {
-			var pathHint PieceRequestOrderPathHint
-			var btree *tidwallBtree
-			benchmarkPieceRequestOrder(
-				b, func() *tidwallBtree {
-					zero(&pathHint)
-					btree = NewTidwallBtree()
-					btree.PathHint = &pathHint
-					return btree
-				}, func(int) {}, numPieces,
-			)
-		})
-		b.Run("PathHintPerPiece", func(b *testing.B) {
-			pathHints := make([]PieceRequestOrderPathHint, numPieces)
-			var btree *tidwallBtree
-			benchmarkPieceRequestOrder(
-				b, func() *tidwallBtree {
-					btree = NewTidwallBtree()
-					return btree
-				}, func(index int) {
-					btree.PathHint = &pathHints[index]
-				}, numPieces,
-			)
-		})
-	})
-	b.Run("AjwernerBtree", func(b *testing.B) {
-		benchmarkPieceRequestOrder(b, NewAjwernerBtree, func(index int) {}, numPieces)
+	b.Run("Bbtree", func(b *testing.B) {
+		benchmarkPieceRequestOrder(b, NewBbtree, numPieces)
 	})
 }

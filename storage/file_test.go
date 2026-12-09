@@ -109,3 +109,42 @@ func TestPiecesSpanningEmptyFile(t *testing.T) {
 		})
 	}
 }
+
+// A file that grows after its pieces are complete leaves the piece holding its end incomplete.
+func TestCompletionOfFileGrownAfterComplete(t *testing.T) {
+	info := &metainfo.Info{
+		Name:        "a",
+		Length:      6,
+		PieceLength: 4,
+		Pieces:      make([]byte, 20*2),
+	}
+	dir := t.TempDir()
+	s := NewFileOpts(NewFileClientOpts{
+		ClientBaseDir:   dir,
+		PieceCompletion: NewMapPieceCompletion(),
+	})
+	defer s.Close()
+	tor, err := s.OpenTorrent(context.Background(), info, metainfo.Hash{})
+	qt.Assert(t, qt.IsNil(err))
+	defer tor.Close()
+	data := []byte("abcdef")
+	for i := range 2 {
+		p := info.Piece(i)
+		ps := tor.Piece(p)
+		_, err := ps.WriteAt(data[p.Offset():p.Offset()+p.Length()], 0)
+		qt.Assert(t, qt.IsNil(err))
+		qt.Assert(t, qt.IsNil(ps.MarkComplete()))
+	}
+	path := filepath.Join(dir, "a")
+	// Completed files are made read-only.
+	qt.Assert(t, qt.IsNil(os.Chmod(path, 0o644)))
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+	qt.Assert(t, qt.IsNil(err))
+	_, err = f.Write([]byte{0})
+	qt.Assert(t, qt.IsNil(err))
+	qt.Assert(t, qt.IsNil(f.Close()))
+	qt.Check(t, qt.IsTrue(tor.Piece(info.Piece(0)).Completion().Complete))
+	c := tor.Piece(info.Piece(1)).Completion()
+	qt.Check(t, qt.IsTrue(c.Ok))
+	qt.Check(t, qt.IsFalse(c.Complete))
+}

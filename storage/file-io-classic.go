@@ -101,6 +101,11 @@ func (me *classicFileIo) openForWrite(p string, size int64) (f fileWriter, err e
 	if err != nil {
 		return nil, err
 	}
+	err = truncateIfLarger(cached, size)
+	if err != nil {
+		cached.Close()
+		return nil, err
+	}
 	if me.writers == nil {
 		me.writers = make(map[string]*os.File)
 	}
@@ -220,4 +225,15 @@ func (c *classicBorrowedFileReader) seekDataOrEof(offset int64) (ret int64, err 
 	}
 	c.pos = ret
 	return
+}
+
+func truncateIfLarger(f *os.File, size int64) error {
+	fi, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if fi.Size() <= size {
+		return nil
+	}
+	return f.Truncate(size)
 }

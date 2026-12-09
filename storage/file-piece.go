@@ -170,6 +170,17 @@ func (me *filePieceImpl) checkCompleteFileSizes() (c Completion) {
 			c.Complete = false
 			return
 		}
+		if endsTooLarge(file, extent, s.Size()) {
+			me.logger().Warn(
+				"file too large for piece marked as complete",
+				"piece", me.p.Index(),
+				"file", file.safeOsPath,
+				"size", s.Size(),
+				"length", file.length())
+			c.Err = me.pieceCompletion().Set(me.pieceKey(), g.Some(false))
+			c.Complete = false
+			return
+		}
 		if s.Size() < extent.End() {
 			me.logger().Warn(
 				"file too small for piece marked as complete",
@@ -205,7 +216,33 @@ func (me *filePieceImpl) markIncompletePieces(file *file, size int64) {
 	}
 }
 
+// Reports whether the piece holds the end of the file, and the file has data past that end. No
+// piece hash covers such data, so only the file size shows it.
+func endsTooLarge(f file, extent segments.Extent, size int64) bool {
+	return extent.End() == f.length() && size > f.length()
+}
+
+func (me *filePieceImpl) checkNotTooLarge() error {
+	for i, extent := range me.fileExtents() {
+		file := me.t.file(i)
+		file.mu.RLock()
+		s, err := os.Stat(me.t.pathForWrite(&file))
+		if errors.Is(err, fs.ErrNotExist) {
+			s, err = os.Stat(file.safeOsPath)
+		}
+		file.mu.RUnlock()
+		if err == nil && endsTooLarge(file, extent, s.Size()) {
+			return fmt.Errorf("file %q has %v bytes, torrent has %v", file.safeOsPath, s.Size(), file.length())
+		}
+	}
+	return nil
+}
+
 func (me *filePieceImpl) MarkComplete() (err error) {
+	err = me.checkNotTooLarge()
+	if err != nil {
+		return errors.Join(err, me.MarkNotComplete())
+	}
 	err = me.pieceCompletion().Set(me.pieceKey(), g.Some(true))
 	if err != nil {
 		return

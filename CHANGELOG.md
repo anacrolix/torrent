@@ -2,6 +2,25 @@
 
 All notable changes to [anacrolix/torrent](https://github.com/anacrolix/torrent) are documented in this file.
 
+## [v1.63.1] - 2026-12-09
+
+Patch release on the v1.63 line for downstreams that can't take v1.65.0's Go 1.27.4 requirement. v2
+and hybrid single-file torrents are stored as single files, so a hybrid v1+v2 torrent shares its v1
+layout and web seed URL. Still requires Go 1.26.0. No API changes.
+
+**Behaviour changes:**
+
+- A torrent with no v1 `files` list whose v2 file tree holds one file, at any depth, is treated as a
+  single file: `Info.IsDir` returns false, data is stored from the file tree without `name` in
+  front (`name` rather than `name/name`), and web seeds whose URL is the file itself are no longer
+  dropped. A single-file name containing `/` keeps its slashes in web seed URLs, as storage already
+  did. Hybrid single-file torrents now match their v1 layout (#1313, `4145709b`, #1322, `f2ed0f4d`)
+
+Changes:
+
+- Fix a panic when setting the info of a v2 torrent with empty files after a piece (#1265,
+  `c7d45076`)
+
 ## [v1.63.0] - 2026-11-17
 
 Security and hardening release: more fixes for remote crashes and resource exhaustion from
@@ -1164,6 +1183,7 @@ Large release with **WebTorrent support** and **webseed** implementation.
 
 Initial stable release.
 
+[v1.63.1]: https://github.com/anacrolix/torrent/compare/v1.63.0...v1.63.1
 [v1.63.0]: https://github.com/anacrolix/torrent/compare/v1.62.0...v1.63.0
 [v1.62.0]: https://github.com/anacrolix/torrent/compare/v1.61.0...v1.62.0
 [v1.61.0]: https://github.com/anacrolix/torrent/compare/v1.60.0...v1.61.0

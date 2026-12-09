@@ -425,3 +425,20 @@ func TestSetInfoBytesZeroPieceLength(t *testing.T) {
 	err = tt.SetInfoBytes(infoBytes)
 	qt.Assert(t, qt.ErrorMatches(err, ".*zero piece length.*"))
 }
+
+func TestSetInfoBytesUnexportedInfoFieldKey(t *testing.T) {
+	infoBytes, err := bencode.Marshal(map[string]any{
+		"length":       int64(1),
+		"name":         "x",
+		"piece length": int64(1 << 14),
+		"pieces":       strings.Repeat("\x00", 20),
+		"v2Spans":      []any{},
+	})
+	qt.Assert(t, qt.IsNil(err))
+	cl, err := NewClient(TestingConfig(t))
+	qt.Assert(t, qt.IsNil(err))
+	defer cl.Close()
+	tt, _ := cl.AddTorrentOpt(AddTorrentOpts{InfoHash: metainfo.HashBytes([]byte("requested"))})
+	qt.Assert(t, qt.Not(qt.PanicMatches(func() { err = tt.SetInfoBytes(infoBytes) }, ".*")))
+	qt.Assert(t, qt.ErrorMatches(err, "info bytes don't match.*"))
+}

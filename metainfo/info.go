@@ -69,6 +69,39 @@ const NoName = "-"
 
 // This is a helper that sets Files and Pieces from a root path and its children.
 func (info *Info) BuildFromFilePath(root string) (err error) {
+	err = info.setFilesFromPath(root)
+	if err != nil {
+		return
+	}
+	err = info.GeneratePieces(openFileUnder(root))
+	if err != nil {
+		err = fmt.Errorf("error generating pieces: %s", err)
+	}
+	return
+}
+
+// BuildHybridFromFilePath is BuildFromFilePath for a hybrid (v1 and v2) torrent. See
+// Info.GenerateHybrid.
+func (info *Info) BuildHybridFromFilePath(root string) (pieceLayers map[string]string, err error) {
+	err = info.setFilesFromPath(root)
+	if err != nil {
+		return
+	}
+	pieceLayers, err = info.GenerateHybrid(openFileUnder(root))
+	if err != nil {
+		err = fmt.Errorf("error generating hybrid pieces: %w", err)
+	}
+	return
+}
+
+func openFileUnder(root string) func(fi FileInfo) (io.ReadCloser, error) {
+	return func(fi FileInfo) (io.ReadCloser, error) {
+		return os.Open(filepath.Join(root, strings.Join(fi.BestPath(), string(filepath.Separator))))
+	}
+}
+
+// Sets Name, Length or Files, and PieceLength if it's zero, from a root path and its children.
+func (info *Info) setFilesFromPath(root string) (err error) {
 	info.Name = func() string {
 		b := filepath.Base(root)
 		switch b {
@@ -79,6 +112,7 @@ func (info *Info) BuildFromFilePath(root string) (err error) {
 		}
 	}()
 	info.Files = nil
+	info.Length = 0
 	err = filepath.Walk(root, func(path string, fi os.FileInfo, err error) error {
 		if err != nil {
 			return err
@@ -122,12 +156,6 @@ func (info *Info) BuildFromFilePath(root string) (err error) {
 	})
 	if info.PieceLength == 0 {
 		info.PieceLength = ChoosePieceLength(info.TotalLength())
-	}
-	err = info.GeneratePieces(func(fi FileInfo) (io.ReadCloser, error) {
-		return os.Open(filepath.Join(root, strings.Join(fi.BestPath(), string(filepath.Separator))))
-	})
-	if err != nil {
-		err = fmt.Errorf("error generating pieces: %s", err)
 	}
 	return
 }
@@ -174,6 +202,10 @@ func (info *Info) TotalLength() (ret int64) {
 
 func (info *Info) NumPieces() (num int) {
 	if info.HasV2() {
+		// A malformed info can have a zero piece length.
+		if info.PieceLength <= 0 {
+			return 0
+		}
 		info.FileTree.Walk(nil, func(path []string, ft *FileTree) {
 			num += int((ft.File.Length + info.PieceLength - 1) / info.PieceLength)
 		})
@@ -185,8 +217,8 @@ func (info *Info) NumPieces() (num int) {
 // Whether all files share the same top-level directory name. If they don't, Info.Name is usually used.
 func (info *Info) IsDir() bool {
 	if info.HasV2() {
-		if _, ok := info.v2SingleFile(); ok {
-			return false
+		if _, ft, ok := info.v2Root(); ok {
+			return ft.IsDir()
 		}
 		return info.FileTree.IsDir()
 	}
@@ -194,18 +226,29 @@ func (info *Info) IsDir() bool {
 	return len(info.Files) != 0
 }
 
-// A v2 single-file torrent has a file tree with one file in it, named after the torrent (BEP 52,
-// and what libtorrent creates). It's laid out and served like a v1 single-file torrent, which hybrid
-// torrents also need so that their v1 and v2 files agree.
-func (info *Info) v2SingleFile() (ft FileTree, ok bool) {
-	if info.FileTree.NumEntries() != 1 {
+// v2Root returns the top-level file tree entry that a v2 single-file download is laid out from, in
+// place of Info.Name. A download is single-file when there's no v1 files list and the file tree
+// holds one file, at any depth, so Info.Name is never a directory around a lone file. Any other v2
+// torrent is laid out under Info.Name, like a v1 multi-file torrent and as in libtorrent.
+func (info *Info) v2Root() (name string, ft FileTree, ok bool) {
+	if info.Files != nil || info.FileTree.NumEntries() != 1 {
 		return
 	}
-	ft, ok = info.FileTree.Dir[info.Name]
-	if !ok || ft.IsDir() {
-		return FileTree{}, false
+	numFiles := 0
+	info.FileTree.Walk(nil, func(_ []string, ft *FileTree) {
+		if !ft.IsDir() {
+			numFiles++
+		}
+	})
+	if numFiles != 1 {
+		return
 	}
-	return
+	for name, ft = range info.FileTree.Dir {
+		if name != FileTreePropertiesKey {
+			break
+		}
+	}
+	return name, ft, true
 }
 
 // The files field, converted up from the old single-file in the parent info dict if necessary. This
@@ -218,9 +261,8 @@ func (info *Info) UpvertedFiles() (files []FileInfo) {
 // is a helper to avoid having to conditionally handle single and multi-file torrent infos.
 func (info *Info) UpvertedFilesIter() iter.Seq[FileInfo] {
 	if info.HasV2() {
-		if ft, ok := info.v2SingleFile(); ok {
-			// Like a v1 single-file torrent, the file has no path of its own: Info.Name is its
-			// name.
+		if _, ft, ok := info.v2Root(); ok {
+			// Paths are relative to the root, which BestName names.
 			return ft.upvertedFiles(info.PieceLength)
 		}
 		return info.FileTree.upvertedFiles(info.PieceLength)
@@ -256,6 +298,11 @@ func (info *Info) Piece(index int) Piece {
 }
 
 func (info *Info) BestName() string {
+	if info.HasV2() {
+		if name, _, ok := info.v2Root(); ok {
+			return name
+		}
+	}
 	if info.NameUtf8 != "" {
 		return info.NameUtf8
 	}

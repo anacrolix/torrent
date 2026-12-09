@@ -224,3 +224,30 @@ func TestV2SingleFileIsNotDir(t *testing.T) {
 	qt.Check(t, qt.Equals(nested.BestName(), "a.bin"))
 	qt.Check(t, qt.DeepEquals(nested.UpvertedFiles()[0].BestPath(), []string{"b"}))
 }
+
+func TestFileInfoPathComponents(t *testing.T) {
+	file := FileTree{File: FileTreeFile{Length: 3, PiecesRoot: string(make([]byte, 32))}}
+	for _, tc := range []struct {
+		desc string
+		info Info
+		want [][]string
+	}{
+		{"v1 single", Info{Name: "a.bin", Length: 3}, [][]string{{"a.bin"}}},
+		{"v1 single slashed", Info{Name: "idx/a.ef", Length: 3}, [][]string{{"idx", "a.ef"}}},
+		{"v1 multi", Info{Name: "d", Files: []FileInfo{{Length: 3, Path: []string{"x", "a"}}}}, [][]string{{"d", "x", "a"}}},
+		{"hybrid nested single", Info{
+			Name: "idx/a.ef", Length: 3, MetaVersion: 2, PieceLength: 16 << 10,
+			FileTree: FileTree{Dir: map[string]FileTree{"idx": {Dir: map[string]FileTree{"a.ef": file}}}},
+		}, [][]string{{"idx", "a.ef"}}},
+		{"v2 multi", Info{
+			Name: "d", MetaVersion: 2, PieceLength: 16 << 10,
+			FileTree: FileTree{Dir: map[string]FileTree{"a": file, "b": file}},
+		}, [][]string{{"d", "a"}, {"d", "b"}}},
+	} {
+		var got [][]string
+		for _, fi := range tc.info.UpvertedFiles() {
+			got = append(got, fi.PathComponents(&tc.info))
+		}
+		qt.Check(t, qt.DeepEquals(got, tc.want), qt.Commentf(tc.desc))
+	}
+}

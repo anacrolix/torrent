@@ -161,10 +161,38 @@ func (info *Info) NumPieces() (num int) {
 // Whether all files share the same top-level directory name. If they don't, Info.Name is usually used.
 func (info *Info) IsDir() bool {
 	if info.HasV2() {
+		if _, ft, ok := info.v2Root(); ok {
+			return ft.IsDir()
+		}
 		return info.FileTree.IsDir()
 	}
 	// I wonder if we should check for the existence of Info.Length here instead.
 	return len(info.Files) != 0
+}
+
+// v2Root returns the top-level file tree entry that a v2 single-file download is laid out from, in
+// place of Info.Name. A download is single-file when there's no v1 files list and the file tree
+// holds one file, at any depth, so Info.Name is never a directory around a lone file. Any other v2
+// torrent is laid out under Info.Name, like a v1 multi-file torrent and as in libtorrent.
+func (info *Info) v2Root() (name string, ft FileTree, ok bool) {
+	if info.Files != nil || info.FileTree.NumEntries() != 1 {
+		return
+	}
+	numFiles := 0
+	info.FileTree.Walk(nil, func(_ []string, ft *FileTree) {
+		if !ft.IsDir() {
+			numFiles++
+		}
+	})
+	if numFiles != 1 {
+		return
+	}
+	for name, ft = range info.FileTree.Dir {
+		if name != FileTreePropertiesKey {
+			break
+		}
+	}
+	return name, ft, true
 }
 
 // The files field, converted up from the old single-file in the parent info dict if necessary. This
@@ -177,6 +205,10 @@ func (info *Info) UpvertedFiles() (files []FileInfo) {
 // is a helper to avoid having to conditionally handle single and multi-file torrent infos.
 func (info *Info) UpvertedFilesIter() iter.Seq[FileInfo] {
 	if info.HasV2() {
+		if _, ft, ok := info.v2Root(); ok {
+			// Paths are relative to the root, which BestName names.
+			return ft.upvertedFiles(info.PieceLength)
+		}
 		return info.FileTree.upvertedFiles(info.PieceLength)
 	}
 	return info.UpvertedV1Files()
@@ -210,6 +242,11 @@ func (info *Info) Piece(index int) Piece {
 }
 
 func (info *Info) BestName() string {
+	if info.HasV2() {
+		if name, _, ok := info.v2Root(); ok {
+			return name
+		}
+	}
 	if info.NameUtf8 != "" {
 		return info.NameUtf8
 	}

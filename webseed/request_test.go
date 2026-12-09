@@ -4,6 +4,8 @@ import (
 	"net/url"
 	"testing"
 
+	"github.com/anacrolix/torrent/metainfo"
+
 	qt "github.com/go-quicktest/qt"
 )
 
@@ -56,4 +58,58 @@ func FuzzDefaultPathEscaper(f *testing.F) {
 	f.Fuzz(func(t *testing.T, first, second string) {
 		assertPartsUnescape(t, first+"/"+second, first, second)
 	})
+}
+
+func TestUrlForFileIndexV2SingleFileUsesFileTreeKey(t *testing.T) {
+	info := metainfo.Info{
+		Name:        "other",
+		MetaVersion: 2,
+		PieceLength: 16 << 10,
+		FileTree: metainfo.FileTree{Dir: map[string]metainfo.FileTree{
+			"a.bin": {File: metainfo.FileTreeFile{Length: 3, PiecesRoot: string(make([]byte, 32))}},
+		}},
+	}
+	qt.Check(t, qt.Equals(urlForFileIndex("http://h/", 0, &info, defaultPathEscaper), "http://h/a.bin"))
+}
+
+// A single-file name containing "/" is the file's path, not a directory holding it: v1-only, either
+// part of a hybrid laid out as a nested file tree, and v2-only torrents all give one webseed URL
+// for it.
+func TestUrlForFileIndexSlashedSingleFileName(t *testing.T) {
+	const name = "dir/name"
+	pieces := string(make([]byte, 20))
+	hybrid := metainfo.Info{
+		Name:        name,
+		Length:      3,
+		PieceLength: 16 << 10,
+		Pieces:      []byte(pieces),
+		MetaVersion: 2,
+		FileTree: metainfo.FileTree{Dir: map[string]metainfo.FileTree{
+			"dir": {Dir: map[string]metainfo.FileTree{
+				"name": {File: metainfo.FileTreeFile{Length: 3, PiecesRoot: string(make([]byte, 32))}},
+			}},
+		}},
+	}
+
+	v1Part := hybrid
+	v1Part.MetaVersion = 0
+	v1Part.FileTree = metainfo.FileTree{}
+	v2Part := hybrid
+	v2Part.Length = 0
+	v2Part.Pieces = nil
+	v2PartNoName := v2Part
+	v2PartNoName.Name = ""
+	for _, tc := range []struct {
+		desc string
+		info metainfo.Info
+	}{
+		{"v1-only", metainfo.Info{Name: name, Length: 3, PieceLength: 16 << 10, Pieces: hybrid.Pieces}},
+		{"hybrid", hybrid},
+		{"hybrid v1 part", v1Part},
+		{"hybrid v2 part", v2Part},
+		{"v2-only without a name", v2PartNoName},
+	} {
+		qt.Check(t, qt.IsTrue(tc.info.HasV1() != (tc.info.Length == 0)), qt.Commentf(tc.desc))
+		qt.Check(t, qt.Equals(urlForFileIndex("http://h/", 0, &tc.info, defaultPathEscaper), "http://h/dir/name"), qt.Commentf(tc.desc))
+	}
 }

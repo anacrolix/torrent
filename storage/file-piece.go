@@ -222,24 +222,41 @@ func endsTooLarge(f file, extent segments.Extent, size int64) bool {
 	return extent.End() == f.length() && size > f.length()
 }
 
-func (me *filePieceImpl) checkNotTooLarge() error {
+// Trims data past the end of the piece's files. The piece passed its hash, so that data isn't part
+// of the torrent.
+func (me *filePieceImpl) trimTooLarge() error {
 	for i, extent := range me.fileExtents() {
-		file := me.t.file(i)
-		file.mu.RLock()
-		s, err := os.Stat(me.t.pathForWrite(&file))
-		if errors.Is(err, fs.ErrNotExist) {
-			s, err = os.Stat(file.safeOsPath)
-		}
-		file.mu.RUnlock()
-		if err == nil && endsTooLarge(file, extent, s.Size()) {
-			return fmt.Errorf("file %q has %v bytes, torrent has %v", file.safeOsPath, s.Size(), file.length())
+		err := me.trimFileTooLarge(me.t.file(i), extent)
+		if err != nil {
+			return err
 		}
 	}
 	return nil
 }
 
+func (me *filePieceImpl) trimFileTooLarge(file file, extent segments.Extent) error {
+	file.mu.Lock()
+	defer file.mu.Unlock()
+	path := me.t.pathForWrite(&file)
+	s, err := os.Stat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		path = file.safeOsPath
+		s, err = os.Stat(path)
+	}
+	if err != nil || !endsTooLarge(file, extent, s.Size()) {
+		return nil
+	}
+	me.logger().Info("trimming file longer than torrent", "file", path, "size", s.Size(), "length", file.length())
+	// Opening for write truncates to the file length, and drops any read mapping of the old size.
+	f, err := me.t.io.openForWrite(path, file.length())
+	if err != nil {
+		return err
+	}
+	return f.Close()
+}
+
 func (me *filePieceImpl) MarkComplete() (err error) {
-	err = me.checkNotTooLarge()
+	err = me.trimTooLarge()
 	if err != nil {
 		return errors.Join(err, me.MarkNotComplete())
 	}

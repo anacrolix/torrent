@@ -246,13 +246,22 @@ func (me *filePieceImpl) trimFileTooLarge(file file, extent segments.Extent) err
 	if err != nil || !endsTooLarge(file, extent, s.Size()) {
 		return nil
 	}
-	me.logger().Info("trimming file longer than torrent", "file", path, "size", s.Size(), "length", file.length())
+	me.logger().Warn("trimming file longer than torrent", "file", path, "size", s.Size(), "length", file.length())
 	// Opening for write truncates to the file length, and drops any read mapping of the old size.
 	f, err := me.t.io.openForWrite(path, file.length())
 	if err != nil {
 		return err
 	}
-	return f.Close()
+	err = f.Close()
+	if err != nil {
+		return err
+	}
+	// A cached writer is reused without truncating.
+	s, err = os.Stat(path)
+	if err == nil && endsTooLarge(file, extent, s.Size()) {
+		err = fmt.Errorf("file %q has %v bytes, torrent has %v", path, s.Size(), file.length())
+	}
+	return err
 }
 
 func (me *filePieceImpl) MarkComplete() (err error) {

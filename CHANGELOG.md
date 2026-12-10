@@ -2,6 +2,44 @@
 
 All notable changes to [anacrolix/torrent](https://github.com/anacrolix/torrent) are documented in this file.
 
+## [v1.66.0] - 2026-12-10
+
+Adds opt-in BEP 16 super-seeding and `FileInfo.PathComponents`, stops a drained
+`DownloadRateLimiter` from blocking seeding and incoming connections, and fixes more panics on
+malformed input in `metainfo` and `bencode`. Oversized data files no longer make a torrent look
+complete. No breaking API changes.
+
+**Security:**
+
+- metainfo: helpers such as `ValidatePieceLayers`, `UpvertedFiles`, `NumPieces` and
+  `PiecesRootAsByteArray` no longer panic or allocate ~1 GiB on a malformed v2 info (bad or zero
+  piece length, short pieces root) that skipped validation. Fixes
+  [GHSA-gccg-hf48-cwq4](https://github.com/anacrolix/torrent/security/advisories/GHSA-gccg-hf48-cwq4)
+  (#1312, `bfb39456`). Thanks to @g4lb
+- bencode: decoding into a struct with an embedded non-struct type, or a nil embedded pointer to an
+  unexported struct, returns an error instead of panicking; encoding an exported embedded
+  non-struct no longer panics either. Follows #1326 (#1327, `3e6fa2d6`, `3f862bb7`). Thanks to
+  @awskii
+
+**Behaviour changes:**
+
+- storage: a data file longer than the torrent no longer passes `Torrent.VerifyData`. File storage
+  won't mark complete the piece holding the end of an oversized file, and opening a file for write
+  with the classic file IO trims it to the torrent length (as mmap already did), so downloading the
+  piece again repairs it (#1330, `61a6bcf6`)
+- `ClientConfig.DownloadRateLimiter` no longer rejects incoming connections or connections for
+  seeding torrents while it is drained; outgoing dials deferred by it are retried once tokens
+  refill (#1317, `d631d265`, fixes #1241). Thanks to @aloneangel45
+
+Changes:
+
+- Add `Torrent.SetSuperSeeding` and `Torrent.SuperSeeding` for opt-in per-torrent BEP 16 initial
+  seeding: new peers are offered one piece at a time, and another only once the previous piece has
+  been seen from another peer (#1319, `eb594bc9`, refs #1104)
+- metainfo: add `FileInfo.PathComponents`, a file's path relative to the torrent's data as storage
+  and webseeds lay it out. Joining `Info.Name` with the file path is wrong for hybrid torrents whose
+  v2 tree nests the file; webseed URLs now use it (#1329, `0712c22f`)
+
 ## [v1.65.0] - 2026-12-09
 
 Mostly hardening against untrusted input: storage path checks on Windows, padding files and the piece

@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -1088,4 +1089,22 @@ func TestMessagesWrittenOfTypeCounter(t *testing.T) {
 	before := count()
 	c.write(pp.Message{Type: pp.Choke})
 	qt.Check(t, qt.Equals(count()-before, int64(1)))
+}
+
+func TestReadLoopReaderReuse(t *testing.T) {
+	br := getReadLoopReader(strings.NewReader("first"))
+	b, err := io.ReadAll(br)
+	if err != nil || string(b) != "first" {
+		t.Fatalf("got %q, %v", b, err)
+	}
+	putReadLoopReader(br)
+	br = getReadLoopReader(strings.NewReader("second"))
+	defer putReadLoopReader(br)
+	if br.Size() != 1<<17 {
+		t.Fatalf("buffer size %d", br.Size())
+	}
+	b, err = io.ReadAll(br)
+	if err != nil || string(b) != "second" {
+		t.Fatalf("got %q, %v", b, err)
+	}
 }

@@ -1030,6 +1030,23 @@ func (c *PeerConn) onPeerSentPort(port uint16) {
 	})
 }
 
+// Read loops reuse their 128 KiB read buffers: peers that connect and drop soon after the handshake
+// would otherwise allocate a new one per connection.
+var readLoopReaders sync.Pool
+
+func getReadLoopReader(r io.Reader) *bufio.Reader {
+	if br, ok := readLoopReaders.Get().(*bufio.Reader); ok {
+		br.Reset(r)
+		return br
+	}
+	return bufio.NewReaderSize(r, 1<<17)
+}
+
+func putReadLoopReader(br *bufio.Reader) {
+	br.Reset(nil)
+	readLoopReaders.Put(br)
+}
+
 func (c *PeerConn) mainReadLoop() (err error) {
 	defer func() {
 		if err != nil {
@@ -1051,8 +1068,10 @@ func (c *PeerConn) mainReadLoop() (err error) {
 		t.lockDomain()
 		st.finishChunkWrites()
 	}()
+	br := getReadLoopReader(c.r)
+	defer putReadLoopReader(br)
 	decoder := pp.Decoder{
-		R:         bufio.NewReaderSize(c.r, 1<<17),
+		R:         br,
 		MaxLength: 4 * pp.Integer(max(int64(t.chunkSize), defaultChunkSize)),
 		Pool:      &t.chunkPool,
 	}

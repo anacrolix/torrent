@@ -2,6 +2,35 @@
 
 All notable changes to [anacrolix/torrent](https://github.com/anacrolix/torrent) are documented in this file.
 
+## [v1.66.1] - 2026-12-12
+
+Lowers the minimum Go version from 1.27.4 to 1.26.12, fixes a regression from v1.66.0 where
+verifying a complete file that is longer than the torrent could move it out of the way when part
+files are enabled, and cuts allocations from short-lived peer connections. No API changes.
+
+**Go version:**
+
+- The module now requires Go 1.26.12 instead of 1.27.4, so projects still on Go 1.26 can use this
+  release. Go 1.27 was only needed for generic methods in dependencies, which are now avoided.
+  Go 1.26.12 has every standard library security fix that 1.27.4 has, plus fixes for
+  GO-2026-7037, GO-2026-7039, GO-2026-7049, GO-2026-7051 and GO-2026-7052, which govulncheck
+  reports as reachable from torrent; builds on Go 1.27 should use 1.27.5 or later for the same
+  fixes (#1339, `82019211`).
+
+**Behaviour changes:**
+
+- storage: when the piece holding the end of a file passes its hash but the file on disk is longer
+  than the torrent, file storage now trims the extra bytes and completes the piece. In v1.66.0
+  (#1330) the piece was marked incomplete instead, and with part files that renamed the complete
+  file to `<name>.part`, leaving it missing until a peer sent the piece again. If trimming fails,
+  the piece is still marked incomplete (#1335, `0766f4e6`). Thanks to @AskAlexSharov
+
+Changes:
+
+- Peer connections now reuse their 128 KiB read buffer from a pool instead of allocating one per
+  connection. Seeders see many peers that handshake and drop soon after; on an Erigon node this
+  buffer was 20% of all allocated bytes (#1336, `d8507ccd`). Thanks to @AskAlexSharov
+
 ## [v1.66.0] - 2026-12-10
 
 Adds opt-in BEP 16 super-seeding and `FileInfo.PathComponents`, stops a drained

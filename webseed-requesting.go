@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unique"
 
@@ -280,6 +281,9 @@ func (cl *Client) updateWebseedRequests() {
 		}
 	}
 }
+
+// Time spent in, and number of, web seed request updates. For benchmarks.
+var webseedSchedulerNanos, webseedSchedulerRuns atomic.Int64
 
 var shortenWebseedRequests = true
 
@@ -597,7 +601,13 @@ func (cl *Client) updateWebseedRequestsAndResetTimer() {
 		started := time.Now()
 		reason := cl.webseedUpdateReason
 		cl.webseedUpdateReason = ""
-		cl.updateWebseedRequests()
+		if cl.requestRuns {
+			cl.pumpWebseeds(reason)
+		} else {
+			cl.updateWebseedRequests()
+		}
+		webseedSchedulerNanos.Add(int64(time.Since(started)))
+		webseedSchedulerRuns.Add(1)
 		panicif.NotZero(cl.webseedUpdateReason)
 		if webseed.PrintDebug {
 			now := time.Now()

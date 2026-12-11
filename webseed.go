@@ -43,6 +43,17 @@ type WebSeed struct {
 	// When requests are allowed to resume. If Zero, then anytime.
 	penanceComplete time.Time
 	lastCrime       error
+
+	// Runs scheduler: waiting for a request slot on its host, in Client.webseedWaiters.
+	waiting bool
+	// Where it could start runs, best first. At most one in each slice.
+	waitStarts []runStart
+	// Whether waitStarts is to be looked up again, and the Client.webseedPumps it last was in.
+	waitLookUp   bool
+	waitLookedUp int
+	waitSince    time.Time
+	// How fast its runs last went, to size the next one.
+	runChunksPerSec float64
 }
 
 func (me *WebSeed) suspended() bool {
@@ -85,6 +96,10 @@ func (ws *WebSeed) removeFilePieces(fi int) {
 			ws.t.decPieceAvailability(pieceIndex(pi))
 		}
 	}
+	if ws.cl.requestRuns {
+		ws.wantRun("file unavailable on webseed")
+		return
+	}
 	ws.cl.updateWebseedRequestsWithReason("file unavailable on webseed")
 }
 
@@ -100,6 +115,10 @@ func (me *WebSeed) cancelAllRequests() {
 func (me *WebSeed) onNeedUpdateRequests(reason updateRequestReason) {
 	// Webseed requests are planned Client-wide, so this can't run in domain mode.
 	me.t.deferExclusiveOnce(webseedNeedUpdateRequestsKey{me}, func() {
+		if me.cl.requestRuns {
+			me.wantRun(reason)
+			return
+		}
 		if me.cl.webseedHostLowOnRequests(me.hostKey) {
 			me.cl.updateWebseedRequestsWithReason(reason)
 		}
@@ -200,7 +219,7 @@ func (ws *WebSeed) intoSpec(begin, end RequestIndex) webseed.RequestSpec {
 	return webseed.RequestSpec{Start: start, Length: endOff - start}
 }
 
-func (ws *WebSeed) spawnRequest(begin, end RequestIndex, logger *slog.Logger) {
+func (ws *WebSeed) spawnRequest(begin, end RequestIndex, logger *slog.Logger) *webseedRequest {
 	ws.cl.assertExclusive()
 	extWsReq := ws.client.StartNewRequest(ws.closedCtx, ws.intoSpec(begin, end), logger)
 	wsReq := webseedRequest{
@@ -209,7 +228,12 @@ func (ws *WebSeed) spawnRequest(begin, end RequestIndex, logger *slog.Logger) {
 		begin:   begin,
 		next:    begin,
 		end:     end,
+		ws:      ws,
+		httpEnd: end,
+		wake:    make(chan struct{}, 1),
 	}
+	wsReq.rate.markAt = time.Now()
+	wsReq.rate.markNext = begin
 	if ws.hasOverlappingRequests(begin, end) {
 		if webseed.PrintDebug {
 			logger.Warn(
@@ -223,8 +247,17 @@ func (ws *WebSeed) spawnRequest(begin, end RequestIndex, logger *slog.Logger) {
 	cl := t.cl
 	ws.activeRequests[&wsReq] = struct{}{}
 	t.deferUpdateRegularTrackerAnnouncing()
-	g.MakeMapIfNil(&cl.activeWebseedRequests)
-	g.MapMustAssignNew(cl.activeWebseedRequests, ws.getRequestKey(&wsReq), &wsReq)
+	if ws.cl.requestRuns {
+		t.insertWebseedRun(&wsReq)
+		g.MakeMapIfNil(&cl.webseedHostRequests)
+		hostRequests := cl.webseedHostRequests[ws.hostKey]
+		g.MakeMapIfNil(&hostRequests)
+		hostRequests[&wsReq] = ws
+		cl.webseedHostRequests[ws.hostKey] = hostRequests
+	} else {
+		g.MakeMapIfNil(&cl.activeWebseedRequests)
+		g.MapMustAssignNew(cl.activeWebseedRequests, ws.getRequestKey(&wsReq), &wsReq)
+	}
 	ws.updateExpectingChunks()
 	panicif.Zero(ws.hostKey)
 	ws.t.cl.numWebSeedRequests[ws.hostKey]++
@@ -235,6 +268,7 @@ func (ws *WebSeed) spawnRequest(begin, end RequestIndex, logger *slog.Logger) {
 		"len", end-begin,
 	)
 	go ws.sliceProcessor(&wsReq)
+	return &wsReq
 }
 
 func (me *WebSeed) getRequestKey(wr *webseedRequest) webseedUniqueRequestKey {
@@ -302,6 +336,12 @@ func (ws *WebSeed) sliceProcessor(webseedRequest *webseedRequest) {
 	}
 	// Ensure the body reader and response are closed.
 	webseedRequest.Close()
+	if ws.cl.requestRuns {
+		// Don't hold the chunks while backing off below.
+		locker.Lock()
+		ws.releaseRun(webseedRequest)
+		locker.Unlock()
+	}
 	if err != nil {
 		level := ws.readChunksErrorLevel(err, webseedRequest)
 		ws.slogger().Log(context.TODO(), level, "webseed request error", "err", err)
@@ -325,7 +365,10 @@ func (ws *WebSeed) sliceProcessor(webseedRequest *webseedRequest) {
 	// Delete this entry after waiting above on an error, to prevent more requests.
 	ws.deleteActiveRequest(webseedRequest)
 	cl := ws.cl
-	if cl.webseedHostLowOnRequests(ws.hostKey) {
+	if ws.cl.requestRuns {
+		// The slot goes to whichever web seed on the host wants it most.
+		ws.requestEnded()
+	} else if cl.webseedHostLowOnRequests(ws.hostKey) {
 		cl.updateWebseedRequestsWithReason("WebSeed.runRequest low on requests")
 	}
 	locker.Unlock()
@@ -338,7 +381,15 @@ func (ws *WebSeed) deleteActiveRequest(wr *webseedRequest) {
 	}
 	cl := ws.cl
 	cl.numWebSeedRequests[ws.hostKey]--
-	g.MustDelete(cl.activeWebseedRequests, ws.getRequestKey(wr))
+	if ws.cl.requestRuns {
+		hostRequests := cl.webseedHostRequests[ws.hostKey]
+		g.MustDelete(hostRequests, wr)
+		if len(hostRequests) == 0 {
+			delete(cl.webseedHostRequests, ws.hostKey)
+		}
+	} else {
+		g.MustDelete(cl.activeWebseedRequests, ws.getRequestKey(wr))
+	}
 	ws.updateExpectingChunks()
 }
 
@@ -350,6 +401,7 @@ func (ws *WebSeed) close() {
 	if !ws.beginClose() {
 		return
 	}
+	ws.stopWaiting()
 	// Forget the web seed, so nothing plans requests for it or gives it the info after it's
 	// closed. The URL may have been added again since, as a different web seed.
 	if ws.t.webSeeds[ws.url] == ws {
@@ -430,6 +482,11 @@ func (ws *WebSeed) readChunks(wr *webseedRequest) (err error) {
 		}
 		// We need this early for the convict call.
 		ws.cl.locker().Lock()
+		if err != nil && wr.resumed {
+			// The response went away while it sat unread. That's on us.
+			wr.Cancel("response lost while parked", t)
+		}
+		wr.resumed = false
 		if err != nil {
 			if !wr.cancelled.Load() {
 				var rpe webseed.ReadRequestPartError
@@ -467,12 +524,24 @@ func (ws *WebSeed) readChunks(wr *webseedRequest) (err error) {
 		// webseed requests are triggered, we want to ensure our existing request is up to date.
 		wr.next++
 		err = ws.receiveChunk(&msg)
-		stop := err != nil || wr.next >= wr.end
-		if !stop {
-			if !ws.wantedChunksInDiscardWindow(wr) {
-				// This cancels the stream, but we don't stop su--reading to make the most of the
+		var stop bool
+		if ws.cl.requestRuns {
+			wr.noteProgress(time.Now())
+			stop = err != nil || wr.next >= wr.httpEnd
+			if !stop && !wr.cancelled.Load() && !ws.runContinues(wr) && !ws.parkRun(wr) {
+				ws.releaseRun(wr)
+				// This cancels the stream, but we don't stop reading, to make the most of the
 				// buffered body.
-				wr.Cancel("no wanted chunks in discard window", ws.t)
+				wr.Cancel("nothing ahead for the run", ws.t)
+			}
+		} else {
+			stop = err != nil || wr.next >= wr.end
+			if !stop {
+				if !ws.wantedChunksInDiscardWindow(wr) {
+					// This cancels the stream, but we don't stop su--reading to make the most of the
+					// buffered body.
+					wr.Cancel("no wanted chunks in discard window", ws.t)
+				}
 			}
 		}
 		ws.cl.locker().Unlock()

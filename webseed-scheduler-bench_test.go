@@ -180,7 +180,11 @@ func BenchmarkWebseedScheduler(b *testing.B) {
 	defer func(v uint64) { webseedRequestChunkSize = v }(webseedRequestChunkSize)
 	webseedRequestChunkSize = wsBenchSliceLen
 	defer func(v bool) { useRequestRuns = v }(useRequestRuns)
-	for _, n := range []int{16, 128, 512} {
+	torrentCounts := []int{16}
+	if fullBenchMatrix() {
+		torrentCounts = []int{16, 128, 512}
+	}
+	for _, n := range torrentCounts {
 		for _, order := range []string{"separate", "shared"} {
 			for _, urgent := range []bool{false, true} {
 				for _, sched := range []string{"master", "runs"} {

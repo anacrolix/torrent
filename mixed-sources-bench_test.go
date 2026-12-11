@@ -299,6 +299,13 @@ func runMixedBench(b testing.TB, opts mixedBenchOpts) (res mixedBenchResult) {
 	return
 }
 
+// Whether the scheduler benchmarks run every combination. Each iteration downloads real data at a
+// limited rate and takes seconds, and CI runs every benchmark a few times (just test), so by default
+// they run one representative case per scheduler. Set TORRENT_BENCH_FULL=1 for the whole matrix.
+func fullBenchMatrix() bool {
+	return os.Getenv("TORRENT_BENCH_FULL") != ""
+}
+
 func BenchmarkMixedSources(b *testing.B) {
 	defer func(v uint64) { webseedRequestChunkSize = v }(webseedRequestChunkSize)
 	webseedRequestChunkSize = mixedBenchSliceLen
@@ -309,9 +316,13 @@ func BenchmarkMixedSources(b *testing.B) {
 		pace = 8 << 20
 	)
 	defer func(v bool) { useRequestRuns = v }(useRequestRuns)
-	for _, numSeeders := range []int{0, 1, 4, 8} {
+	allSeeders, modes := []int{4}, []string{"all", "stream"}
+	if fullBenchMatrix() {
+		allSeeders, modes = []int{0, 1, 4, 8}, []string{"all", "stream", "paced"}
+	}
+	for _, numSeeders := range allSeeders {
 		seeders := newMixedBenchSeeders(b, numSeeders, seederRate)
-		for _, mode := range []string{"all", "stream", "paced"} {
+		for _, mode := range modes {
 			if mode == "paced" && numSeeders != 0 && numSeeders != 4 {
 				continue
 			}

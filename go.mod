@@ -10,7 +10,7 @@ require (
 	github.com/anacrolix/dht/v2 v2.23.1-0.20260525063928-ec3a9bd99456
 	github.com/anacrolix/envpprof v1.4.0
 	github.com/anacrolix/generics v0.3.0
-	github.com/anacrolix/go-bbtree v0.0.0-20261208125336-21b7f05d3dbc
+	github.com/anacrolix/go-bbtree v0.0.0-20261211013534-7465f7adaf93
 	github.com/anacrolix/go-utp v0.0.0-20260908033909-9f1664acf866
 	github.com/anacrolix/gostdapp v0.2.1-0.20251125125325-fbac3f25c013
 	github.com/anacrolix/log v0.17.1-0.20251118025802-918f1157b7bb

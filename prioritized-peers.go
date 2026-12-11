@@ -34,7 +34,7 @@ func (me prioritizedPeersItem) key() prioritizedPeersKey {
 	}
 }
 
-func comparePrioritizedPeersKeys(a, b prioritizedPeersKey) int {
+func comparePrioritizedPeersKeys(a, b *prioritizedPeersKey) int {
 	if a.trusted != b.trusted {
 		if b.trusted {
 			return -1

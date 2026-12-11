@@ -58,5 +58,7 @@ func (me bbtreeSet[R]) GetGte(start R) (_ g.Option[R]) {
 }
 
 func makeBtreeSet[R any](cmp func(R, R) int) btreeSet[R] {
-	return bbtreeSet[R]{inner: bbtree.NewFunc[R, R](cmp)}
+	return bbtreeSet[R]{inner: bbtree.NewFunc[R, R](func(a, b *R) int {
+		return cmp(*a, *b)
+	})}
 }

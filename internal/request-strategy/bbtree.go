@@ -13,8 +13,8 @@ var _ Btree = bbtreeSet{}
 
 func NewBbtree() bbtreeSet {
 	return bbtreeSet{
-		m: bbtree.NewFunc[PieceRequestOrderItem, struct{}](func(a, b PieceRequestOrderItem) int {
-			return pieceOrderLess(&a, &b).OrderingInt()
+		m: bbtree.NewFunc[PieceRequestOrderItem, struct{}](func(a, b *PieceRequestOrderItem) int {
+			return pieceOrderLess(a, b).OrderingInt()
 		}),
 	}
 }

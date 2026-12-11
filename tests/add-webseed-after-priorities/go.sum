@@ -34,8 +34,8 @@ github.com/anacrolix/envpprof v1.4.0/go.mod h1:7QIG4CaX1uexQ3tqd5+BRa/9e2D02Wcer
 github.com/anacrolix/generics v0.0.0-20230113004304-d6428d516633/go.mod h1:ff2rHB/joTV03aMSSn/AZNnaIpUw0h3njetGsaXcMy8=
 github.com/anacrolix/generics v0.3.0 h1:3mgj43qtZGKpNxevg1fj9IylgFiahJS97L111qG4h6g=
 github.com/anacrolix/generics v0.3.0/go.mod h1:BbZLaObiu7avjsAtpXg5SOZaMTItExoq3rdfECWx28k=
-github.com/anacrolix/go-bbtree v0.0.0-20261208125336-21b7f05d3dbc h1:2YxPyazfRboq+s36vwruS/9Klug7mSqZiAOeQ2VN9Lo=
-github.com/anacrolix/go-bbtree v0.0.0-20261208125336-21b7f05d3dbc/go.mod h1:gpQhQNvsHdHFY+uBFTyg1f33bBmwIi/XDLHUI4xGBOs=
+github.com/anacrolix/go-bbtree v0.0.0-20261211013534-7465f7adaf93 h1:I6YYNQDM79Kl4balnMN956EMlkXIRC+zms3TuCdV7vQ=
+github.com/anacrolix/go-bbtree v0.0.0-20261211013534-7465f7adaf93/go.mod h1:gpQhQNvsHdHFY+uBFTyg1f33bBmwIi/XDLHUI4xGBOs=
 github.com/anacrolix/go-libutp v1.5.2-0.20260908013213-836dd42cdde6 h1:eWpL7T6AXAC/Q5ttYsviaWIBEg4eBpB6LH/LCST8pBc=
 github.com/anacrolix/go-libutp v1.5.2-0.20260908013213-836dd42cdde6/go.mod h1:qJ59Ax77trj2F6OIydwSHtvMpPZSo/zZPPHosbIJQDk=
 github.com/anacrolix/go-utp v0.0.0-20260908033909-9f1664acf866 h1:JMYl7Xp9ZQwUFOzij7Ng+hrhbOymWY2B32p+IeZ8J3M=

@@ -50,7 +50,17 @@ type NewFileClientOpts struct {
 	// symlink that resolves outside the torrent's directory. Set this to follow such symlinks, for
 	// example where directories under the download directory are symlinks to other disks.
 	FollowSymlinksOutOfTorrentDir bool
-	Logger                        *slog.Logger
+	// SkipSeekDataWhileWriting stops the classic file IO from seeking to the next data
+	// (lseek(SEEK_DATA)) when it hashes a piece through the handle it keeps open for writing,
+	// that is, a file that is still receiving data. The length of the file (fstat) still tells a
+	// file too short for the piece, and the holes are read as zeroes, which hash the same, as on
+	// Windows, where SEEK_DATA is never used. On ZFS, with zfs_dmu_offset_next_sync=1 (the
+	// default), SEEK_DATA on a file with data not yet written out waits for the transaction group
+	// to be synced, and a file receiving data is always in that state: every hash of a piece waits
+	// for a txg. Files read without a writer open (a file found on the disk, a file complete)
+	// still use SEEK_DATA. The memory mapped file IO ignores this.
+	SkipSeekDataWhileWriting bool
+	Logger                   *slog.Logger
 }
 
 // The specific part-files option or the default.

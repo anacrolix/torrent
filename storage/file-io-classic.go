@@ -175,6 +175,7 @@ func (c classicFileReader) writeToN(w io.Writer, n int64) (written int64, err er
 }
 
 func (c classicFileReader) seekDataOrEof(offset int64) (ret int64, err error) {
+	packageExpvarMap.Add("seekDataOwnHandle", 1)
 	ret, err = seekData(c.File, offset)
 	if err == io.EOF {
 		ret, err = c.File.Seek(0, io.SeekEnd)
@@ -188,6 +189,9 @@ func (c classicFileReader) seekDataOrEof(offset int64) (ret int64, err error) {
 type classicBorrowedFileReader struct {
 	f   *os.File
 	pos int64
+	// Don't seek to the next data: set by the hash of a piece with
+	// NewFileClientOpts.SkipSeekDataWhileWriting.
+	skipSeekData bool
 }
 
 func (c *classicBorrowedFileReader) Close() error {
@@ -210,6 +214,18 @@ func (c *classicBorrowedFileReader) writeToN(w io.Writer, n int64) (written int6
 }
 
 func (c *classicBorrowedFileReader) seekDataOrEof(offset int64) (ret int64, err error) {
+	if c.skipSeekData {
+		// The data are taken to start at offset, holes included (they read as zeroes); past the
+		// end of the file, the end, as when SEEK_DATA finds no more data.
+		var fi os.FileInfo
+		fi, err = c.f.Stat()
+		if err != nil {
+			return c.pos, err
+		}
+		c.pos = min(offset, fi.Size())
+		return c.pos, nil
+	}
+	packageExpvarMap.Add("seekDataWhileWriting", 1)
 	ret, err = seekData(c.f, offset)
 	if err == io.EOF {
 		var fi os.FileInfo

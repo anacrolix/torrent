@@ -46,9 +46,9 @@ func TestGetRequestablePiecesStopsAtUnwantedPieces(t *testing.T) {
 	}
 	tor := &testTorrent{}
 	var requested []int
-	GetRequestablePieces(testInput{tor}, pro, func(_ metainfo.Hash, index int, _ PieceRequestOrderState) bool {
+	GetRequestablePieces(testInput{tor}, pro, func(_ metainfo.Hash, index int, _ PieceRequestOrderState) RequestPieceResult {
 		requested = append(requested, index)
-		return true
+		return RequestPieceConsidered
 	})
 	want := []int{500, 501, 502}
 	if !slices.Equal(requested, want) {
@@ -74,8 +74,41 @@ func BenchmarkGetRequestablePiecesStreaming(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
 		input.t.checked = input.t.checked[:0]
-		GetRequestablePieces(input, pro, func(metainfo.Hash, int, PieceRequestOrderState) bool {
-			return true
+		GetRequestablePieces(input, pro, func(metainfo.Hash, int, PieceRequestOrderState) RequestPieceResult {
+			return RequestPieceConsidered
 		})
+	}
+}
+
+type cappedInput struct {
+	testInput
+	max int64
+}
+
+func (in cappedInput) MaxUnverifiedBytes() int64 { return in.max }
+
+// Regression test for https://github.com/anacrolix/torrent/issues/1154. Pieces the caller skips (the
+// peer doesn't have them) must not use up the unverified bytes budget, or a peer lacking the
+// leading pieces is never asked for anything.
+func TestSkippedPiecesDontCountTowardUnverifiedLimit(t *testing.T) {
+	ih := unique.Make(metainfo.Hash{})
+	pro := NewPieceOrder(NewAjwernerBtree(), 0)
+	for i := range 100 {
+		pro.Add(PieceRequestOrderKey{InfoHash: ih, Index: i}, PieceRequestOrderState{Priority: types.PiecePriorityNormal, Availability: 1})
+	}
+	// Room for 4 pieces.
+	input := cappedInput{testInput{&testTorrent{}}, 4 << 14}
+	var requested []int
+	GetRequestablePieces(input, pro, func(_ metainfo.Hash, index int, _ PieceRequestOrderState) RequestPieceResult {
+		if index < 50 {
+			// The peer doesn't have the first half.
+			return RequestPieceSkipped
+		}
+		requested = append(requested, index)
+		return RequestPieceConsidered
+	})
+	want := []int{50, 51, 52, 53}
+	if !slices.Equal(requested, want) {
+		t.Errorf("requested %v, want %v", requested, want)
 	}
 }

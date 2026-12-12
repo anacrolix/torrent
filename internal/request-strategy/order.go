@@ -45,7 +45,20 @@ func pieceOrderLess(i, j *PieceRequestOrderItem) multiless.Computation {
 // This did return true if the piece should be considered against the unverified bytes limit. But
 // that would cause thrashing on completion: The order should be stable. This is now a 3-tuple
 // iterator.
-type RequestPieceFunc func(ih metainfo.Hash, pieceIndex int, orderState PieceRequestOrderState) bool
+type RequestPieceFunc func(ih metainfo.Hash, pieceIndex int, orderState PieceRequestOrderState) RequestPieceResult
+
+// What the RequestPieceFunc did with a piece.
+type RequestPieceResult int
+
+const (
+	// Stop iteration.
+	RequestPieceStop RequestPieceResult = iota
+	// The piece is being considered for requests, so it counts toward the unverified bytes limit.
+	RequestPieceConsidered
+	// The caller can't make requests for this piece (e.g. the peer doesn't have it), so no
+	// unverified bytes will result from it and it doesn't count toward the unverified bytes limit.
+	RequestPieceSkipped
+)
 
 // Calls f with requestable pieces in order. Returns false if iteration should stop.
 func GetRequestablePieces(
@@ -83,10 +96,13 @@ func GetRequestablePieces(
 			*storageLeft -= pieceLength
 		}
 		if t.PieceRequest(item.Key.Index) {
-			if !requestPiece(ih, item.Key.Index, item.State) {
-				// No blocks are being considered from this piece, so it won't result in unverified
-				// bytes.
+			switch requestPiece(ih, item.Key.Index, item.State) {
+			case RequestPieceStop:
 				return false
+			case RequestPieceSkipped:
+				// No blocks are being considered from this piece, so it won't result in
+				// unverified bytes.
+				continue
 			}
 		} else if !t.PieceCountUnverified(item.Key.Index) {
 			// The piece is pristine, and we're not considering it for requests.

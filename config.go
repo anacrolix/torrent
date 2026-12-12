@@ -301,6 +301,11 @@ type ClientConfig struct {
 
 	PieceHashersPerTorrent int // default: 2
 
+	// The most pieces hashed at once by the whole Client. 0: the default, the
+	// TORRENT_MAX_ACTIVE_PIECE_HASHERS environment variable if set, else
+	// runtime.NumCPU().
+	MaxActivePieceHashers int
+
 	// Enable BEP-14 Local Service Discovery by setting this. A nil value
 	// leaves LPD disabled.
 	LocalServiceDiscovery *LocalServiceDiscoveryConfig

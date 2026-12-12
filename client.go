@@ -2170,6 +2170,9 @@ func (cl *Client) checkConfig() error {
 var maxActivePieceHashers = initIntFromEnv("TORRENT_MAX_ACTIVE_PIECE_HASHERS", runtime.NumCPU(), 0)
 
 func (cl *Client) maxActivePieceHashers() int {
+	if n := cl.config.MaxActivePieceHashers; n > 0 {
+		return n
+	}
 	return maxActivePieceHashers
 }
 

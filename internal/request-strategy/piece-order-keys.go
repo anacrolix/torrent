@@ -378,6 +378,109 @@ func (me *packedBtree) Scan(f func(PieceRequestOrderItem) bool) {
 	}
 }
 
+// The key bytes live outside the node: the tree holds 8-byte pointers to entries. Entries freed
+// by Delete are reused by the next Add, so updates (a Delete then an Add) don't allocate.
+type pieceOrderEntry struct {
+	key pieceOrderKey
+	ih  unique.Handle[metainfo.Hash]
+}
+
+type pointerKeyBtree struct {
+	set  btree.Set[*pieceOrderEntry]
+	free []*pieceOrderEntry
+	// For lookups: a local would escape through the compare callback, allocating each time.
+	scratch pieceOrderEntry
+}
+
+func NewPointerKeyBtree() Btree {
+	return &pointerKeyBtree{set: btree.MakeSet(func(a, b *pieceOrderEntry) int {
+		return bytes.Compare(a.key[:], b.key[:])
+	})}
+}
+
+func (me *pointerKeyBtree) Contains(item PieceRequestOrderItem) bool {
+	me.scratch = pieceOrderEntry{marshalPieceOrderKey(&item), item.Key.InfoHash}
+	_, ok := me.set.Get(&me.scratch)
+	return ok
+}
+
+func (me *pointerKeyBtree) Delete(item PieceRequestOrderItem) {
+	me.scratch = pieceOrderEntry{marshalPieceOrderKey(&item), item.Key.InfoHash}
+	stored, _, ok := me.set.Map.Delete(&me.scratch)
+	mustValue(ok, item)
+	me.free = append(me.free, stored)
+}
+
+func (me *pointerKeyBtree) Add(item PieceRequestOrderItem) {
+	var e *pieceOrderEntry
+	if n := len(me.free); n != 0 {
+		e = me.free[n-1]
+		me.free = me.free[:n-1]
+	} else {
+		e = new(pieceOrderEntry)
+	}
+	e.key = marshalPieceOrderKey(&item)
+	e.ih = item.Key.InfoHash
+	_, overwrote := me.set.Upsert(e)
+	mustValue(!overwrote, item)
+}
+
+func (me *pointerKeyBtree) Scan(f func(PieceRequestOrderItem) bool) {
+	it := me.set.Iterator()
+	for it.First(); it.Valid(); it.Next() {
+		e := it.Cur()
+		if !f(e.key.item(e.ih)) {
+			break
+		}
+	}
+}
+
+// Like pointerKeyBtree, but the entry holds the packed integers instead of the key bytes.
+type pointerPackedBtree struct {
+	set     btree.Set[*packedItem]
+	free    []*packedItem
+	scratch packedItem
+}
+
+func NewPointerPackedBtree() Btree {
+	return &pointerPackedBtree{set: btree.MakeSet(comparePackedItems)}
+}
+
+func (me *pointerPackedBtree) Contains(item PieceRequestOrderItem) bool {
+	me.scratch = makePackedItem(&item)
+	_, ok := me.set.Get(&me.scratch)
+	return ok
+}
+
+func (me *pointerPackedBtree) Delete(item PieceRequestOrderItem) {
+	me.scratch = makePackedItem(&item)
+	stored, _, ok := me.set.Map.Delete(&me.scratch)
+	mustValue(ok, item)
+	me.free = append(me.free, stored)
+}
+
+func (me *pointerPackedBtree) Add(item PieceRequestOrderItem) {
+	var e *packedItem
+	if n := len(me.free); n != 0 {
+		e = me.free[n-1]
+		me.free = me.free[:n-1]
+	} else {
+		e = new(packedItem)
+	}
+	*e = makePackedItem(&item)
+	_, overwrote := me.set.Upsert(e)
+	mustValue(!overwrote, item)
+}
+
+func (me *pointerPackedBtree) Scan(f func(PieceRequestOrderItem) bool) {
+	it := me.set.Iterator()
+	for it.First(); it.Valid(); it.Next() {
+		if !f(it.Cur().item()) {
+			break
+		}
+	}
+}
+
 // Selects the tree used for each client piece request order, for comparing in benchmarks.
 var PieceOrderKind = os.Getenv("TORRENT_PIECE_ORDER_KIND")
 
@@ -399,8 +502,12 @@ func NewBtreeKind(kind string) Btree {
 		return NewStringKeyBtree()
 	case "packed":
 		return NewPackedBtree()
+	case "ptrbytes":
+		return NewPointerKeyBtree()
+	case "ptrpacked":
+		return NewPointerPackedBtree()
 	}
 	panic(kind)
 }
 
-var PieceOrderKinds = []string{"multiless", "hand", "bytes", "words", "string", "packed"}
+var PieceOrderKinds = []string{"multiless", "hand", "bytes", "words", "string", "packed", "ptrbytes", "ptrpacked"}

@@ -66,6 +66,9 @@ func (me *table[R]) addIndex(_ genericRelation, trigger triggerFunc[R]) {
 
 // Like generics.Option.Map, which needs Go 1.27 for generic methods. generics/option.Map does the
 // same but is deprecated.
+//
+// TODO: When the minimum Go version is back to 1.27 or later, remove this and switch callers back
+// to the generic method form, e.g. old.Map(f) instead of optionMap(f, old).
 func optionMap[T, U any](f func(T) U, in g.Option[T]) (out g.Option[U]) {
 	if in.Ok {
 		out = g.Some(f(in.Value))

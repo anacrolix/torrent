@@ -1,6 +1,6 @@
 module github.com/anacrolix/torrent
 
-go 1.27.4
+go 1.26.12
 
 require (
 	github.com/RoaringBitmap/roaring/v2 v2.16.0

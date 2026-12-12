@@ -2,6 +2,7 @@ package indexed
 
 import (
 	"iter"
+	"os"
 
 	g "github.com/anacrolix/generics"
 	"github.com/anacrolix/missinggo/v2/panicif"
@@ -41,6 +42,21 @@ func (me *table[R]) Init(cmp CompareFunc[R]) {
 	me.set = makeBtreeSet(cmp)
 	me.cmp = cmp
 }
+
+// Init, for a table whose records marshal to bytes that order as cmp orders them.
+func (me *table[R]) InitEncoded(cmp CompareFunc[R], enc EncodeFunc[R]) {
+	panicif.True(me.inited)
+	me.inited = true
+	if DisableEncodedKeys {
+		me.set = makeBtreeSet(cmp)
+	} else {
+		me.set = makeEncodedBtreeSet(enc)
+	}
+	me.cmp = cmp
+}
+
+// For comparing the two in benchmarks.
+var DisableEncodedKeys = os.Getenv("TORRENT_INDEXED_NO_ENCODED_KEYS") != ""
 
 func (me *table[R]) incVersion() {
 	me.version++

@@ -147,6 +147,9 @@ type Torrent struct {
 	_numPieces pieceIndex
 
 	webSeeds map[webseedUrlKey]*WebSeed
+	// Runs scheduler: web seed requests whose territory is still theirs, ordered by position. See
+	// request-runs.go.
+	webseedRuns []*webseedRequest
 	// Active peer connections, running message stream loops. TODO: Make this open (not-closed)
 	// connections only.
 	conns               map[*PeerConn]struct{}
@@ -3506,6 +3509,12 @@ func (t *Torrent) updateRequestsOfConnsLowOnRequests(reason updateRequestReason)
 	for c := range t.conns {
 		if c.isLowOnRequests() {
 			c.onNeedUpdateRequests(reason)
+		}
+	}
+	if t.cl.requestRuns {
+		// A web seed can start a run on chunks nobody has anymore.
+		for _, ws := range t.webSeeds {
+			ws.onNeedUpdateRequests(reason)
 		}
 	}
 }

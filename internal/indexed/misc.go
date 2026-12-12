@@ -2,7 +2,6 @@ package indexed
 
 import (
 	g "github.com/anacrolix/generics"
-	"github.com/anacrolix/generics/option"
 	"github.com/anacrolix/missinggo/v2/panicif"
 )
 
@@ -53,7 +52,7 @@ func NewFullMappedIndex[F, T comparable](
 	from.addIndex(
 		index,
 		func(old, new g.Option[F]) {
-			index.Change(option.Map(mapFunc, old), option.Map(mapFunc, new))
+			index.Change(optionMap(mapFunc, old), optionMap(mapFunc, new))
 			panicif.NotEq(from.Len(), index.Len())
 		},
 	)
@@ -63,4 +62,13 @@ func NewFullMappedIndex[F, T comparable](
 //nolint:unused // false positive with generics: implements tableInterface, called via interface
 func (me *table[R]) addIndex(_ genericRelation, trigger triggerFunc[R]) {
 	me.indexTriggers = append(me.indexTriggers, trigger)
+}
+
+// Like generics.Option.Map, which needs Go 1.27 for generic methods. generics/option.Map does the
+// same but is deprecated.
+func optionMap[T, U any](f func(T) U, in g.Option[T]) (out g.Option[U]) {
+	if in.Ok {
+		out = g.Some(f(in.Value))
+	}
+	return
 }

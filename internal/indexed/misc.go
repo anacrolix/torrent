@@ -38,6 +38,37 @@ func NewFullIndex[R comparable](from tableInterface[R], cmpFunc CompareFunc[R], 
 	)
 }
 
+func NewFullIndexEncoded[R comparable](from tableInterface[R], cmpFunc CompareFunc[R], enc EncodeFunc[R], minRecord R) (index Index[R]) {
+	return NewFullMappedIndexEncoded(
+		from,
+		cmpFunc,
+		enc,
+		func(r R) R { return r },
+		minRecord,
+	)
+}
+
+func NewFullMappedIndexEncoded[F, T comparable](
+	from tableInterface[F],
+	cmpFunc CompareFunc[T],
+	enc EncodeFunc[T],
+	mapFunc func(F) T,
+	minRecord T,
+) Index[T] {
+	var index *table[T]
+	g.InitNew(&index)
+	index.InitEncoded(cmpFunc, enc)
+	index.SetMinRecord(minRecord)
+	from.addIndex(
+		index,
+		func(old, new g.Option[F]) {
+			index.Change(optionMap(mapFunc, old), optionMap(mapFunc, new))
+			panicif.NotEq(from.Len(), index.Len())
+		},
+	)
+	return index
+}
+
 // An index on a mapped form of the upstream data. What about cross-table and partial indexes?
 func NewFullMappedIndex[F, T comparable](
 	from tableInterface[F],

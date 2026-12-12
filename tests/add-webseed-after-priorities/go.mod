@@ -1,6 +1,6 @@
 module github.com/anacrolix/torrent/tests/add-webseed-after-priorities
 
-go 1.27.4
+go 1.26.12
 
 require (
 	github.com/anacrolix/torrent v1.56.1

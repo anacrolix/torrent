@@ -1096,8 +1096,8 @@ func (t *Torrent) writeStatus(w io.Writer) {
 				luns.Scheme = ""
 				runs.Scheme = ""
 				var ml multiless.Computation
-				ml = ml.Compare(luns.String(), runs.String())
-				ml = ml.Compare(lu.String(), ru.String())
+				ml = ml.Then(cmp.Compare(luns.String(), runs.String()))
+				ml = ml.Then(cmp.Compare(lu.String(), ru.String()))
 				return ml.OrderingInt()
 			},
 		)
@@ -1122,7 +1122,7 @@ func (t *Torrent) writeStatus(w io.Writer) {
 		lpp := g.ResultFromTuple(l.peerPriority()).ToOption()
 		rpp := g.ResultFromTuple(r.peerPriority()).ToOption()
 		ml = ml.Bool(lpp.Ok, rpp.Ok)
-		ml = ml.Compare(rpp.Value, lpp.Value)
+		ml = ml.Then(cmp.Compare(rpp.Value, lpp.Value))
 		return ml.OrderingInt()
 	})
 

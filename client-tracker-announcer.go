@@ -141,7 +141,7 @@ func (me *regularTrackerAnnounceDispatcher) closeUdpSockets() {
 }
 
 func (me *regularTrackerAnnounceDispatcher) initTables() {
-	me.announceData.Init(torrentTrackerAnnouncerKey.Compare)
+	me.announceData.InitEncoded(torrentTrackerAnnouncerKey.Compare, appendTorrentTrackerAnnouncerKey)
 	me.announceData.SetMinRecord(torrentTrackerAnnouncerKey{})
 	me.announceData.AddInsteadOf(
 		func(old, new g.Option[announceDataRow]) g.Option[announceDataRow] {
@@ -179,35 +179,37 @@ func (me *regularTrackerAnnounceDispatcher) initTables() {
 				"expected", expected)
 		}
 	})
-	me.announceIndex = indexed.NewFullMappedIndex(
+	me.announceIndex = indexed.NewFullMappedIndexEncoded(
 		&me.announceData,
 		announceIndexCompare,
+		appendAnnounceIndexKey,
 		nextAnnounceRecordFromPair,
 		nextAnnounceMinRecord(),
 	)
-	me.overdueIndex = indexed.NewFullMappedIndex(
+	me.overdueIndex = indexed.NewFullMappedIndexEncoded(
 		&me.announceData,
 		overdueIndexCompare,
+		appendOverdueIndexKey,
 		nextAnnounceRecordFromPair,
 		func() (ret nextAnnounceRecord) {
 			ret.overdue = true
 			return
 		}(),
 	)
-	me.trackerAnnounceHead.Init(func(a, b trackerAnnounceHeadRecord) int {
-		return cmp.Compare(a.url, b.url)
-	})
+	me.trackerAnnounceHead.InitEncoded(
+		func(a, b trackerAnnounceHeadRecord) int {
+			return cmp.Compare(a.url, b.url)
+		},
+		func(b []byte, r trackerAnnounceHeadRecord) []byte {
+			return append(b, r.url...)
+		},
+	)
 	// Just empty url.
 	me.trackerAnnounceHead.SetMinRecord(trackerAnnounceHeadRecord{})
-	me.nextAnnounce = indexed.NewFullIndex(
+	me.nextAnnounce = indexed.NewFullIndexEncoded(
 		&me.trackerAnnounceHead,
-		func(a, b trackerAnnounceHeadRecord) int {
-			return cmp.Or(
-				cmp.Compare(a.trackerRequests, b.trackerRequests),
-				compareNextAnnounce(a.nextAnnounceInput, b.nextAnnounceInput),
-				a.torrentTrackerAnnouncerKey.Compare(b.torrentTrackerAnnouncerKey),
-			)
-		},
+		compareTrackerAnnounceHead,
+		appendTrackerAnnounceHeadKey,
 		func() (ret trackerAnnounceHeadRecord) {
 			ret.nextAnnounceInput = nextAnnounceInputMin()
 			return
@@ -223,7 +225,9 @@ func (me *regularTrackerAnnounceDispatcher) initTables() {
 			me.updateTrackerAnnounceHead(new.Value.Left.url)
 		}
 	})
-	me.infohashAnnouncing.Init(shortInfohash.Compare)
+	me.infohashAnnouncing.InitEncoded(shortInfohash.Compare, func(b []byte, ih shortInfohash) []byte {
+		return append(b, ih[:]...)
+	})
 	me.infohashAnnouncing.OnValueChange(func(shortIh shortInfohash, old, new g.Option[infohashConcurrency]) {
 		// Rows order on busy, not on the count, so a changed count alone reindexes nothing.
 		busy := new.Value.count > 0
@@ -256,7 +260,9 @@ func (me *regularTrackerAnnounceDispatcher) initTables() {
 			).Exists)
 		}
 	})
-	me.trackerAnnouncing.Init(cmp.Compare)
+	me.trackerAnnouncing.InitEncoded(cmp.Compare, func(b []byte, url trackerAnnouncerKey) []byte {
+		return append(b, url...)
+	})
 	me.trackerAnnouncing.AddInsteadOf(func(old, new g.Option[indexed.Pair[trackerAnnouncerKey, int]]) g.Option[indexed.Pair[trackerAnnouncerKey, int]] {
 		if new.UnwrapOrZeroValue().Right == 0 {
 			new.SetNone()

@@ -24,6 +24,19 @@ func (me *Map[K, V]) Init(cmp func(a, b K) int) {
 	me.keyCmp = cmp
 }
 
+func (me *Map[K, V]) InitEncoded(cmp func(a, b K) int, enc EncodeFunc[K]) {
+	g.InitNew(&me.Table)
+	me.Table.InitEncoded(
+		func(a, b Pair[K, V]) int {
+			return cmp(a.Left, b.Left)
+		},
+		func(b []byte, r Pair[K, V]) []byte {
+			return enc(b, r.Left)
+		},
+	)
+	me.keyCmp = cmp
+}
+
 type UpdateResult struct {
 	Exists  bool
 	Changed bool

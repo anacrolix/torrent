@@ -1,6 +1,7 @@
 package torrent
 
 import (
+	"context"
 	"fmt"
 	"net"
 	"sync"
@@ -11,6 +12,33 @@ import (
 
 	"github.com/anacrolix/torrent/metainfo"
 )
+
+func TestUDPTrackerResolveAddress(t *testing.T) {
+	srv, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	qt.Assert(t, qt.IsNil(err))
+	defer srv.Close()
+
+	addr := srv.LocalAddr().(*net.UDPAddr)
+	host := net.JoinHostPort("tracker.invalid", fmt.Sprint(addr.Port))
+	cfg := TestingConfig(t)
+	cfg.DisableTrackers = false
+	cfg.TrackerResolveUDPAddr = func(context.Context, string, string) (*net.UDPAddr, error) {
+		return addr, nil
+	}
+	cl, err := NewClient(cfg)
+	qt.Assert(t, qt.IsNil(err))
+	defer cl.Close()
+	_, _, err = cl.AddTorrentSpec(&TorrentSpec{
+		AddTorrentOpts: AddTorrentOpts{InfoHash: metainfo.HashBytes([]byte("custom UDP tracker resolver"))},
+		Trackers:       [][]string{{"udp4://" + host + "/announce"}},
+	})
+	qt.Assert(t, qt.IsNil(err))
+
+	qt.Assert(t, qt.IsNil(srv.SetReadDeadline(time.Now().Add(5*time.Second))))
+	var packet [64]byte
+	_, _, err = srv.ReadFromUDP(packet[:])
+	qt.Assert(t, qt.IsNil(err))
+}
 
 // UDP trackers share a socket, so the number of file descriptors doesn't grow with the number of
 // tracker URLs.

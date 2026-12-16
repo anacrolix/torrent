@@ -17,9 +17,26 @@ type webseedRequest struct {
 	begin RequestIndex
 	// The next to be read.
 	next RequestIndex
-	// One greater than the end of the range.
+	// One greater than the end of the range. With the runs scheduler, the end of the run's
+	// territory, which peers pull back and the run pushes out again. See request-runs.go.
 	end       RequestIndex
 	cancelled atomic.Bool
+
+	// The rest is for the runs scheduler.
+
+	ws *WebSeed
+	// One greater than the last chunk of the response.
+	httpEnd RequestIndex
+	rate    runRate
+	// The territory has been given up, and the request is finishing.
+	released bool
+	// Started for a piece a reader wants, so the reader is expected to want what follows.
+	forReader bool
+	// Not reading the response, waiting for a reader to want more of it.
+	parked bool
+	wake   chan struct{}
+	// Nothing has been read since the run was parked. The server might have given up on it.
+	resumed bool
 }
 
 func (me *webseedRequest) Close() {

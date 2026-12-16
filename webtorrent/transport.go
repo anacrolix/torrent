@@ -45,6 +45,7 @@ type wrappedPeerConnection struct {
 	ctx  context.Context
 
 	onCloseHandler func()
+	closeHandled   bool
 }
 
 func (me *wrappedPeerConnection) Close() error {
@@ -65,10 +66,12 @@ func (me *wrappedPeerConnection) OnClose(f func()) {
 }
 
 func (me *wrappedPeerConnection) onClose() {
-	handler := me.onCloseHandler
-
-	if handler != nil {
-		handler()
+	if me.closeHandled {
+		return
+	}
+	me.closeHandled = true
+	if me.onCloseHandler != nil {
+		me.onCloseHandler()
 	}
 }
 

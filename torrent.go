@@ -4138,6 +4138,9 @@ func (t *Torrent) wantReceiveChunk(reqIndex RequestIndex) bool {
 	if t.ignorePieceForRequests(pi) {
 		return false
 	}
+	if t.piece(pi).purePriority() == PiecePriorityNone {
+		return false
+	}
 	if t.haveRequestIndexChunk(reqIndex) {
 		return false
 	}

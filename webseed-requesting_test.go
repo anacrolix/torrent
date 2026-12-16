@@ -3,6 +3,7 @@ package torrent
 import (
 	"crypto/rand"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -136,4 +137,33 @@ func TestDroppedWebseedTorrentCollectedBeforeNextTick(t *testing.T) {
 	}()
 
 	waitForTorrentsGC(t, []weak.Pointer[Torrent]{wp}, 15*time.Second, "torrent still retained before next webseed timer tick")
+}
+
+// A webseed request must stop at the last chunk of the pieces that are still wanted.
+// Otherwise it reads through pieces of priority none up to the end of its aligned 64 MiB
+// slice, writing data nothing asked for (#1263).
+func TestWebseedRequestEndStopsAtUnwantedPieces(t *testing.T) {
+	srvDir := t.TempDir()
+	srv := httptest.NewServer(http.FileServer(http.Dir(srvDir)))
+	t.Cleanup(srv.Close)
+
+	cfg := TestingConfig(t)
+	cfg.DisableWebseeds = false
+	cl, err := NewClient(cfg)
+	qt.Assert(t, qt.IsNil(err))
+	defer cl.Close()
+
+	mi := makeWebseedTestMetaInfo(t, srvDir, srv.URL, "t0", 8*defaultChunkSize)
+	tor, err := cl.AddTorrent(mi)
+	qt.Assert(t, qt.IsNil(err))
+	<-tor.GotInfo()
+
+	// Only the first piece is wanted, the rest keep the default priority none.
+	tor.DownloadPieces(0, 1)
+	qt.Assert(t, qt.IsTrue(tor.wantReceiveChunk(0)))
+	firstUnwantedChunk := tor.pieceNumChunks(0)
+	qt.Assert(t, qt.IsFalse(tor.wantReceiveChunk(firstUnwantedChunk)))
+
+	end := tor.getWebseedRequestEnd(0, 0, slog.New(slog.DiscardHandler))
+	qt.Check(t, qt.Equals(end, firstUnwantedChunk))
 }

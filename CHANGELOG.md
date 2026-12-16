@@ -2,6 +2,16 @@
 
 All notable changes to [anacrolix/torrent](https://github.com/anacrolix/torrent) are documented in this file.
 
+## [v1.66.2] - 2026-12-16
+
+Fixes a data race when a torrent source fails. No API changes.
+
+Changes:
+
+- sources: errors from a torrent source (`Torrent.AddSources`) are now logged without reading the
+  torrent's logger off the client lock, which raced with adding web seeds and was reported by the
+  race detector in Erigon (erigontech/erigon#27921) (#1344, `4a570826`). Thanks to @awskii
+
 ## [v1.66.1] - 2026-12-12
 
 Lowers the minimum Go version from 1.27.4 to 1.26.12, fixes a regression from v1.66.0 where

@@ -49,6 +49,8 @@ func (me *table[R]) InitEncoded(cmp CompareFunc[R], enc EncodeFunc[R]) {
 	me.inited = true
 	if DisableEncodedKeys {
 		me.set = makeBtreeSet(cmp)
+	} else if EncodedKeysTree == "fcbtree" {
+		me.set = makeFcbtreeSet(enc)
 	} else {
 		me.set = makeEncodedBtreeSet(enc)
 	}
@@ -57,6 +59,9 @@ func (me *table[R]) InitEncoded(cmp CompareFunc[R], enc EncodeFunc[R]) {
 
 // For comparing the two in benchmarks.
 var DisableEncodedKeys = os.Getenv("TORRENT_INDEXED_NO_ENCODED_KEYS") != ""
+
+// Which tree holds encoded keys: anacrolix/btree with string keys by default, or "fcbtree".
+var EncodedKeysTree = os.Getenv("TORRENT_INDEXED_TREE")
 
 func (me *table[R]) incVersion() {
 	me.version++

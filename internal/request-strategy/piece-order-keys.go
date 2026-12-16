@@ -506,8 +506,12 @@ func NewBtreeKind(kind string) Btree {
 		return NewPointerKeyBtree()
 	case "ptrpacked":
 		return NewPointerPackedBtree()
+	case "fcbtree":
+		return NewFcbtree()
+	case "bbtree-string":
+		return NewBbtreeString()
 	}
 	panic(kind)
 }
 
-var PieceOrderKinds = []string{"multiless", "hand", "bytes", "words", "string", "packed", "ptrbytes", "ptrpacked"}
+var PieceOrderKinds = []string{"multiless", "hand", "bytes", "words", "string", "packed", "ptrbytes", "ptrpacked", "fcbtree", "bbtree-string"}

@@ -41,7 +41,10 @@ func (t *Torrent) sourcer(source string) {
 		if err == nil || ctx.Err() != nil {
 			return
 		}
-		t.slogger().Warn("error using torrent source", "source", source, "err", err)
+		t.cl.lock()
+		logger := t.slogger()
+		t.cl.unlock()
+		logger.Warn("error using torrent source", "source", source, "err", err)
 		if !retry.Ok {
 			return
 		}

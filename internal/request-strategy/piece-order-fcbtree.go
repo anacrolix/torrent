@@ -76,3 +76,34 @@ func (me *bbtreeStringOrder) Scan(f func(PieceRequestOrderItem) bool) {
 		}
 	}
 }
+
+// Items in a go-bbtree ordered by pieceOrderLess, with no marshalling.
+type bbtreeFuncOrder struct {
+	m *bbtree.Map[PieceRequestOrderItem, struct{}]
+}
+
+func NewBbtreeFunc() Btree {
+	return bbtreeFuncOrder{bbtree.NewFunc[PieceRequestOrderItem, struct{}](func(a, b PieceRequestOrderItem) int {
+		return pieceOrderLess(&a, &b).OrderingInt()
+	})}
+}
+
+func (me bbtreeFuncOrder) Contains(item PieceRequestOrderItem) bool { return me.m.Has(item) }
+
+func (me bbtreeFuncOrder) Delete(item PieceRequestOrderItem) {
+	_, removed := me.m.Delete(item)
+	mustValue(removed, item)
+}
+
+func (me bbtreeFuncOrder) Add(item PieceRequestOrderItem) {
+	_, replaced := me.m.Set(item, struct{}{})
+	mustValue(!replaced, item)
+}
+
+func (me bbtreeFuncOrder) Scan(f func(PieceRequestOrderItem) bool) {
+	for item := range me.m.All() {
+		if !f(item) {
+			return
+		}
+	}
+}

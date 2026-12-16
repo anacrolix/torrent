@@ -84,6 +84,7 @@ type Torrent struct {
 	_slogger           *slog.Logger          // With the latest group attrs
 	_slogGroup         slog.Attr             // The slog group for merging into other loggers.
 	lastSlogGroupInput torrentSlogGroupInput // To guard against generating slog.Group
+	publishedSlogger   atomic.Pointer[slog.Logger]
 
 	networkingEnabled      chansync.Flag
 	dataDownloadDisallowed chansync.Flag
@@ -4073,6 +4074,7 @@ func (t *Torrent) processSlogGroupInput(latest torrentSlogGroupInput) {
 		"name", latest.name,
 		"ih", latest.canonicalIh)
 	t._slogger = t.baseSlogger.With(t._slogGroup)
+	t.publishedSlogger.Store(t._slogger)
 	t.lastSlogGroupInput = latest
 }
 
@@ -4087,6 +4089,13 @@ func (t *Torrent) updateSlogGroup() {
 func (t *Torrent) slogger() *slog.Logger {
 	t.updateSlogGroup()
 	return t._slogger
+}
+
+func (t *Torrent) unlockedSlogger() *slog.Logger {
+	if l := t.publishedSlogger.Load(); l != nil {
+		return l
+	}
+	return t.baseSlogger
 }
 
 func (t *Torrent) makeSlogGroupInput() torrentSlogGroupInput {

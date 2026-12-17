@@ -511,6 +511,10 @@ func (me *filePieceImpl) writeFileTo(w io.Writer, fileIndex int, extent segments
 		return
 	}
 	defer f.Close()
+	if b, ok := f.(*classicBorrowedFileReader); ok && me.t.client.opts.SkipSeekDataWhileWriting {
+		// The file is being written through this handle.
+		b.skipSeekData = true
+	}
 	panicif.GreaterThan(extent.End(), file.FileInfo.Length)
 	extentRemaining := extent.Length
 	var dataOffset int64

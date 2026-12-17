@@ -302,6 +302,11 @@ func (t *Torrent) getWebseedRequestEnd(begin RequestIndex, slice webseedSliceInd
 	panicif.False(t.wantReceiveChunk(begin))
 	var end = begin + 1
 	for ; end < chunkEnd && t.wantReceiveChunk(end); end++ {
+		// The initial request is selected by piece priority, but extending it must not
+		// continue through unrelated pieces that happen to share the aligned response.
+		if t.piece(t.pieceIndexOfRequestIndex(end)).purePriority() == PiecePriorityNone {
+			break
+		}
 	}
 	panicif.GreaterThan(end, chunkEnd)
 	if webseed.PrintDebug && end != chunkEnd {

@@ -2179,12 +2179,17 @@ func (c *PeerConn) remoteRejectedRequest(req Request) bool {
 		return false
 	}
 	r := c.repliedRequest(req, outstanding)
+	reason := peerUpdateRequestsRemoteRejectReason
 	if outstanding {
 		c.onDeletedRequest(r)
 		c.decPeakRequests()
+	} else {
+		// This acknowledges our cancel: the peer didn't refuse anything. Update as for the
+		// cancel itself, which couldn't while the ack was pending, so requests can be added.
+		reason = peerUpdateRequestsPeerCancelReason
 	}
 	if c.isLowOnRequests() {
-		c.onNeedUpdateRequests(peerUpdateRequestsRemoteRejectReason)
+		c.onNeedUpdateRequests(reason)
 	}
 	return true
 }

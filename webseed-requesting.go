@@ -417,23 +417,19 @@ func (me webseedRequestOrderValue) String() string {
 // Yields possible webseed requests by piece. Caller should filter and prioritize these.
 func (cl *Client) iterPossibleWebseedRequests() iter.Seq2[webseedUniqueRequestKey, aprioriMapValue] {
 	return func(yield func(webseedUniqueRequestKey, aprioriMapValue) bool) {
-		for key, value := range cl.pieceRequestOrder {
-			input := key.getRequestStrategyInput(cl)
-			if !requestStrategy.GetRequestablePieces(
-				input,
-				value.pieces,
-				func(ih metainfo.Hash, pieceIndex int, orderState requestStrategy.PieceRequestOrderState) bool {
-					t := cl.torrentsByShortHash[ih]
-					if len(t.webSeeds) == 0 {
-						return true
-					}
+		for t := range cl.torrents {
+			if len(t.webSeeds) == 0 || t.getPieceRequestOrder() == nil {
+				continue
+			}
+			if !t.getRequestablePieces(
+				func(_ metainfo.Hash, pieceIndex int, orderState requestStrategy.PieceRequestOrderState) bool {
 					p := t.piece(pieceIndex)
 					cleanOpt := p.firstCleanChunk()
 					if !cleanOpt.Ok {
 						return true
 					}
 					// Pretty sure we want this and not the order state priority. That one is for
-					// client piece request order and ignores other states like hashing, marking
+					// piece request order and ignores other states like hashing, marking
 					// etc. Order state priority would be faster otherwise.
 					priority := p.effectivePriority()
 					firstRequest := p.requestIndexBegin() + cleanOpt.Value

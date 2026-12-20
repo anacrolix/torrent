@@ -26,7 +26,7 @@ type (
 
 func (t *Torrent) requestStrategyPieceOrderState(i int) requestStrategy.PieceRequestOrderState {
 	return requestStrategy.PieceRequestOrderState{
-		Priority:     t.piece(i).purePriority(),
+		Priority:     t.piece(i).wantedPriority(),
 		Partial:      t.piecePartiallyDownloaded(i),
 		Availability: t.piece(i).availability(),
 	}
@@ -182,14 +182,16 @@ type desiredRequestState struct {
 	Interested bool
 }
 
-func (cl *Client) getRequestablePieces(key clientPieceRequestOrderKeySumType, f requestStrategy.RequestPieceFunc) {
-	input := key.getRequestStrategyInput(cl)
-	order := cl.pieceRequestOrder[key].pieces
-	requestStrategy.GetRequestablePieces(input, order, f)
+func (t *Torrent) requestStrategyInput() requestStrategy.Input {
+	return requestStrategyInputSingleTorrent{
+		requestStrategyInputCommon: t.cl.getRequestStrategyInputCommon(),
+		t:                          t,
+	}
 }
 
-func (t *Torrent) getRequestablePieces(f requestStrategy.RequestPieceFunc) {
-	t.cl.getRequestablePieces(t.clientPieceRequestOrderKey(), f)
+// Calls f with requestable pieces in order. Returns false if f stopped the iteration.
+func (t *Torrent) getRequestablePieces(f requestStrategy.RequestPieceFunc) bool {
+	return requestStrategy.GetRequestablePieces(t.requestStrategyInput(), t.getPieceRequestOrder(), f)
 }
 
 // This gets the best-case request state. That means handling pieces limited by capacity, preferring

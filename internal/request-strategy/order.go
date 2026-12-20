@@ -54,12 +54,6 @@ func GetRequestablePieces(
 	// download.
 	requestPiece RequestPieceFunc,
 ) bool {
-	// Storage capacity left for this run, keyed by the storage capacity pointer on the storage
-	// TorrentImpl. A nil value means no capacity limit.
-	var storageLeft *int64
-	if cap, ok := input.Capacity(); ok {
-		storageLeft = &cap
-	}
 	var (
 		allTorrentsUnverifiedBytes int64
 		maxUnverifiedBytes         = input.MaxUnverifiedBytes()
@@ -74,14 +68,6 @@ func GetRequestablePieces(
 		ih := item.Key.InfoHash.Value()
 		t := input.Torrent(ih)
 		pieceLength := t.PieceLength()
-		// Storage limits will always apply against requestable pieces, since we need to keep the
-		// highest priority pieces, even if they're complete or in an undesirable state.
-		if storageLeft != nil {
-			if *storageLeft < pieceLength {
-				break
-			}
-			*storageLeft -= pieceLength
-		}
 		if t.PieceRequest(item.Key.Index) {
 			if !requestPiece(ih, item.Key.Index, item.State) {
 				// No blocks are being considered from this piece, so it won't result in unverified
@@ -102,9 +88,5 @@ func GetRequestablePieces(
 
 type Input interface {
 	Torrent(metainfo.Hash) Torrent
-	// Storage capacity, shared among all Torrents with the same storage.TorrentCapacity pointer in
-	// their storage.Torrent references.
-	Capacity() (cap int64, capped bool)
-	// Across all the Torrents. This might be partitioned by storage capacity key now.
 	MaxUnverifiedBytes() int64
 }

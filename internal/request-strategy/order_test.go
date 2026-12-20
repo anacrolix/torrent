@@ -28,8 +28,6 @@ type testInput struct {
 
 func (in testInput) Torrent(metainfo.Hash) Torrent { return in.t }
 
-func (testInput) Capacity() (int64, bool) { return 0, false }
-
 func (testInput) MaxUnverifiedBytes() int64 { return 0 }
 
 // Pieces nobody wants sort after every wanted piece, so the scan stops at the first of them

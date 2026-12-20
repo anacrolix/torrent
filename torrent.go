@@ -70,8 +70,7 @@ type Torrent struct {
 	connStats AllConnStats
 	counters  TorrentStatCounters
 
-	// Guards this Torrent's state in domain mode. Shared with Torrents that have the same storage
-	// capacity. Only changes in exclusive mode. See lockDomain.
+	// Guards this Torrent's state in domain mode. Never changes. See lockDomain.
 	domain *lockDomain
 
 	// The torrent's own rate limiters, checked as well as the client's. See SetRateLimiters.
@@ -110,6 +109,13 @@ type Torrent struct {
 
 	// The order pieces are requested if there's no stronger reason like availability or priority.
 	pieceRequestOrder []int
+	// Pending pieces ordered for requesting. Nil until there is info and storage, and after close.
+	requestOrder *request_strategy.PieceRequestOrder
+	// Whether wantedPriority is limited to capacityKept. Set when storage shares a capped
+	// storage.TorrentCapacity. Only changes in exclusive mode.
+	capacityClamped bool
+	// The pieces whose priority fits within the storage capacity. See Client.runCapacityClamp.
+	capacityKept typedRoaring.Bitmap[pieceIndex]
 	// Values are the piece indices that changed.Ø
 	pieceStateChanges pubsub.PubSub[PieceStateChange]
 	// The size of chunks to request from peers over the wire. This is
@@ -1033,7 +1039,6 @@ func (t *Torrent) writeStatus(w io.Writer) {
 		}
 		fmt.Fprintln(w)
 	}
-	// Note this might be shared with other torrents.
 	fmt.Fprintf(w, "Piece request order length: %v\n", func() any {
 		pro := t.getPieceRequestOrder()
 		if pro == nil {
@@ -1299,10 +1304,9 @@ func (t *Torrent) close(wg *sync.WaitGroup) {
 	t.pieceStateChanges.Close()
 	t.updateWantPeersEvent()
 	g.MustDelete(t.cl.torrents, t)
-	if !t.hasCapacityDomain() {
-		// Nothing else uses the Torrent's own domain.
-		t.cl.removeLockDomain(t.domain)
-	}
+	t.cl.removeLockDomain(t.domain)
+	// The Torrent's pieces no longer count against any capacity it shared.
+	t.queueCapacityClamp()
 	// This doesn't work yet because requests remove themselves after they close, and we don't
 	// remove them synchronously.
 	if false {
@@ -1796,9 +1800,10 @@ func (t *Torrent) updatePiecePriorityNoRequests(piece pieceIndex) (updateRequest
 	// I think because the piece request order gets removed at close.
 	if !t.closed.IsSet() {
 		// It would be possible to filter on pure-priority changes here to avoid churning the piece
-		// request order. If there's a storage cap then it's possible that pieces are moved around
-		// so that new requests can be issued.
-		updateRequests = t.updatePieceRequestOrderPiece(piece) && t.hasStorageCap()
+		// request order.
+		t.updatePieceRequestOrderPiece(piece)
+		// The pieces kept within a storage capacity depend on priorities and completion.
+		t.queueCapacityClamp()
 	}
 	if t.updatePendingPieces(piece) {
 		if !t.disableTriggers {

@@ -2298,7 +2298,14 @@ func (c *PeerConn) receiveChunkPrologue(msg *pp.Message) (_ *pendingChunkWrite, 
 	}
 	w := c.t.acceptChunk(c, msg, intended)
 	if w == nil {
-		c.recordBlockForSmartBan(req, msg.Piece)
+		// A redundant chunk. For a piece already complete, or being marked after its hash (the
+		// hash has forgotten its blocks already, and the storage may take a while, a flush), no
+		// hash of the piece comes again to forget the block in the smart ban cache, so it is not
+		// recorded. One for a piece whose blocks are all in, waiting for its hash, is: the hash
+		// forgets it.
+		if !c.t.pieceComplete(pieceIndex(ppReq.Index)) && c.t.pieces[ppReq.Index].check != pieceCheckMarking {
+			c.recordBlockForSmartBan(req, msg.Piece)
+		}
 		return nil, nil
 	}
 	data := msg.Piece

@@ -59,6 +59,12 @@ func (me *Cache[Peer, BlockKey, Hash]) ForgetBlockSeq(seq iter.Seq[BlockKey]) {
 	for key := range seq {
 		delete(me.blocks, key)
 	}
+	// A map keeps the size of its peak after its entries are deleted: when
+	// it is empty, start a new one, so that a backlog of blocks waiting for
+	// their piece's hash does not keep its memory once it is gone.
+	if len(me.blocks) == 0 {
+		me.blocks = make(map[BlockKey][]peerAndHash[Peer, Hash])
+	}
 }
 
 // Returns whether any block in the sequence has at least one peer recorded.

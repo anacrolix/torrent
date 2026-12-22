@@ -1528,7 +1528,9 @@ func (cl *Client) badPeerIPPort(ip net.IP, port int) bool {
 	if !ok {
 		panic(ip)
 	}
-	if _, ok := cl.badPeerIPs[ipAddr]; ok {
+	// The bans are kept unmapped: an IPv4 address is the same key whether it
+	// comes in 4 or 16 bytes.
+	if _, ok := cl.badPeerIPs[ipAddr.Unmap()]; ok {
 		return true
 	}
 	return false
@@ -1903,7 +1905,9 @@ func (cl *Client) banPeerIP(ip net.IP) {
 		return
 	}
 	g.MakeMapIfNil(&cl.badPeerIPs)
-	cl.badPeerIPs[ipAddr] = struct{}{}
+	// Unmapped, as badPeerIPPort looks them up: a.b.c.d and ::ffff:a.b.c.d
+	// are the same peer.
+	cl.badPeerIPs[ipAddr.Unmap()] = struct{}{}
 	for t := range cl.torrents {
 		for p := range t.conns {
 			if p.remoteIp().Equal(ip) {

@@ -44,7 +44,7 @@ const (
 )
 
 func (m *Msg) UnmarshalBinary(b []byte) error {
-	if len(b) < 12 {
+	if len(b) < 2 {
 		return fmt.Errorf("buffer too small to be valid")
 	}
 	m.MsgType = MsgType(b[0])
@@ -54,10 +54,13 @@ func (m *Msg) UnmarshalBinary(b []byte) error {
 	var addr netip.Addr
 	switch addrType {
 	case Ipv4:
+		if len(b) < 6 {
+			return fmt.Errorf("not enough bytes")
+		}
 		addr = netip.AddrFrom4(*(*[4]byte)(b[:4]))
 		b = b[4:]
 	case Ipv6:
-		if len(b) < 22 {
+		if len(b) < 18 {
 			return fmt.Errorf("not enough bytes")
 		}
 		addr = netip.AddrFrom16(*(*[16]byte)(b[:16]))
@@ -68,9 +71,13 @@ func (m *Msg) UnmarshalBinary(b []byte) error {
 	port := binary.BigEndian.Uint16(b[:])
 	b = b[2:]
 	m.AddrPort = netip.AddrPortFrom(addr, port)
-	m.ErrCode = ErrCode(binary.BigEndian.Uint32(b[:]))
-	b = b[4:]
-	if len(b) != 0 {
+	m.ErrCode = 0
+	switch len(b) {
+	case 0:
+		// BEP 55 has err_code in every message, but libtorrent and µTorrent only send it in errors.
+	case 4:
+		m.ErrCode = ErrCode(binary.BigEndian.Uint32(b))
+	default:
 		return fmt.Errorf("%v trailing unused bytes", len(b))
 	}
 	return nil

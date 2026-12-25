@@ -1528,7 +1528,7 @@ func (cl *Client) badPeerIPPort(ip net.IP, port int) bool {
 	if !ok {
 		panic(ip)
 	}
-	if _, ok := cl.badPeerIPs[ipAddr]; ok {
+	if _, ok := cl.badPeerIPs[ipAddr.Unmap()]; ok {
 		return true
 	}
 	return false
@@ -1895,15 +1895,15 @@ func (cl *Client) AddDhtNodes(nodes []string) {
 
 func (cl *Client) banPeerIP(ip net.IP) {
 	cl.assertExclusive()
-	// We can't take this from string, because it will lose netip's v4on6. net.ParseIP parses v4
-	// addresses directly to v4on6, which doesn't compare equal with v4.
 	ipAddr, ok := netip.AddrFromSlice(ip)
 	if !ok {
 		cl.slogger.Warn("can't ban peer with unknown ip", "ip", ip)
 		return
 	}
 	g.MakeMapIfNil(&cl.badPeerIPs)
-	cl.badPeerIPs[ipAddr] = struct{}{}
+	// net.ParseIP returns v4 addresses as v4on6, which netip doesn't compare equal with v4. Store the
+	// unmapped address, so the ban applies to both forms.
+	cl.badPeerIPs[ipAddr.Unmap()] = struct{}{}
 	for t := range cl.torrents {
 		for p := range t.conns {
 			if p.remoteIp().Equal(ip) {

@@ -59,9 +59,15 @@ func (me *wrappedPeerConnection) Close() error {
 	return err
 }
 
+// OnClose sets the handler that runs once when the connection closes. A connection that is closed already,
+// as when the answer timeout fires while candidates are still gathered, runs it at once.
 func (me *wrappedPeerConnection) OnClose(f func()) {
 	me.closeMu.Lock()
 	defer me.closeMu.Unlock()
+	if me.closeHandled {
+		f()
+		return
+	}
 	me.onCloseHandler = f
 }
 

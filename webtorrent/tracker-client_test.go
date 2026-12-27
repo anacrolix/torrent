@@ -447,3 +447,27 @@ func TestPeerConnectionCloseHandlerFiresOnce(t *testing.T) {
 		t.Fatalf("close handler ran %v times, want 1", calls)
 	}
 }
+
+// A connection closed before it is stored, as when the answer timeout fires during candidate gathering, still
+// gives its slot back and leaves no entry behind.
+func TestAnsweringPeerConnectionClosedBeforeStoredIsReleased(t *testing.T) {
+	var tc TrackerClient
+	pc, err := newPeerConnection(tc.slogger(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tc.answeringConns = 1
+	pc.Close()
+	tc.storePeerConnection("offer", pc, true)
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(time.Millisecond) {
+		tc.mu.Lock()
+		held, stored := tc.answeringConns, len(tc.rtcPeerConns)
+		tc.mu.Unlock()
+		if held == 0 && stored == 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("answering connections held %v, stored %v, want 0 and 0", held, stored)
+		}
+	}
+}

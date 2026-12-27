@@ -5,6 +5,7 @@ package webtorrent
 import (
 	"context"
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -448,8 +449,8 @@ func TestPeerConnectionCloseHandlerFiresOnce(t *testing.T) {
 	}
 }
 
-// A connection closed before it is stored, as when the answer timeout fires during candidate gathering, still
-// gives its slot back and leaves no entry behind.
+// A connection closed before it is stored, as when the answer timeout fires right after gathering, still gives
+// its slot back and leaves no entry behind.
 func TestAnsweringPeerConnectionClosedBeforeStoredIsReleased(t *testing.T) {
 	var tc TrackerClient
 	pc, err := newPeerConnection(tc.slogger(), nil)
@@ -469,5 +470,60 @@ func TestAnsweringPeerConnectionClosedBeforeStoredIsReleased(t *testing.T) {
 		if time.Now().After(deadline) {
 			t.Fatalf("answering connections held %v, stored %v, want 0 and 0", held, stored)
 		}
+	}
+}
+
+// A connection closed while its candidates are still gathered ends the wait, as when the answer timeout fires
+// with an ICE server that accepts and never answers.
+func TestGatheringEndsWhenPeerConnectionCloses(t *testing.T) {
+	silent, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer silent.Close()
+	go func() {
+		for {
+			conn, err := silent.Accept()
+			if err != nil {
+				return
+			}
+			defer conn.Close()
+		}
+	}()
+	var tc TrackerClient
+	pc, err := newPeerConnection(tc.slogger(), []webrtc.ICEServer{{
+		URLs:       []string{"turns:" + silent.Addr().String() + "?transport=tcp"},
+		Username:   "user",
+		Credential: "pass",
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pc.Close()
+	if _, err := pc.CreateDataChannel("data", nil); err != nil {
+		t.Fatal(err)
+	}
+	offer, err := pc.CreateOffer(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gathered := make(chan error, 1)
+	go func() {
+		_, err := setAndGatherLocalDescription(pc, offer)
+		gathered <- err
+	}()
+	for deadline := time.Now().Add(10 * time.Second); pc.ICEGatheringState() != webrtc.ICEGatheringStateGathering; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("gathering did not start")
+		}
+	}
+	pc.Close()
+	select {
+	case err := <-gathered:
+		if err == nil || !strings.Contains(err.Error(), "closed while gathering") {
+			t.Fatalf("got %v, want the error of a connection closed while gathering", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("still waiting for candidates after the connection closed")
 	}
 }

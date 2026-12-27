@@ -3,6 +3,7 @@ package webtorrent
 import (
 	"bufio"
 	"context"
+	"errors"
 	"expvar"
 	"fmt"
 	"io"
@@ -46,6 +47,8 @@ type wrappedPeerConnection struct {
 
 	onCloseHandler func()
 	closeHandled   bool
+	// closed is closed when the connection is, so a wait on it can end.
+	closed chan struct{}
 }
 
 func (me *wrappedPeerConnection) Close() error {
@@ -60,7 +63,7 @@ func (me *wrappedPeerConnection) Close() error {
 }
 
 // OnClose sets the handler that runs once when the connection closes. A connection that is closed already,
-// as when the answer timeout fires while candidates are still gathered, runs it at once.
+// as when the answer timeout fires between the end of gathering and this call, runs it at once.
 func (me *wrappedPeerConnection) OnClose(f func()) {
 	me.closeMu.Lock()
 	defer me.closeMu.Unlock()
@@ -76,6 +79,7 @@ func (me *wrappedPeerConnection) onClose() {
 		return
 	}
 	me.closeHandled = true
+	close(me.closed)
 	if me.onCloseHandler != nil {
 		me.onCloseHandler()
 	}
@@ -98,6 +102,7 @@ func newPeerConnection(logger *slog.Logger, iceServers []webrtc.ICEServer) (*wra
 	wpc := &wrappedPeerConnection{
 		PeerConnection: pc,
 		CloseWrapper:   pproffd.NewCloseWrapper(pc),
+		closed:         make(chan struct{}),
 		ctx:            ctx,
 		span:           span,
 	}
@@ -117,7 +122,12 @@ func setAndGatherLocalDescription(peerConnection *wrappedPeerConnection, sdp web
 		err = fmt.Errorf("setting local description: %w", err)
 		return
 	}
-	<-gatherComplete
+	// A closed connection never reports that gathering is complete.
+	select {
+	case <-gatherComplete:
+	case <-peerConnection.closed:
+		return webrtc.SessionDescription{}, errors.New("connection closed while gathering candidates")
+	}
 	peerConnection.span.AddEvent("gathering complete")
 	return *peerConnection.LocalDescription(), nil
 }

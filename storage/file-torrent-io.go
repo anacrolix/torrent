@@ -48,13 +48,7 @@ func (fst fileTorrentImplIO) readFileAt(file file, b []byte, off int64) (n int, 
 
 // Only returns EOF at the end of the torrent. Premature EOF is ErrUnexpectedEOF.
 func (fst fileTorrentImplIO) ReadAt(b []byte, off int64) (n int, err error) {
-	for i, e := range fst.fts.segmentLocater.LocateIter(
-		segments.Extent{off, int64(len(b))},
-	) {
-		if e.Length == 0 {
-			// An empty file: nothing to read, and mmap can't map it.
-			continue
-		}
+	for i, e := range fst.fts.fileExtents(segments.Extent{off, int64(len(b))}) {
 		if fst.fts.isPadding(i) {
 			clear(b[:e.Length])
 			n += int(e.Length)
@@ -86,13 +80,7 @@ func (fst fileTorrentImplIO) ReadAt(b []byte, off int64) (n int, err error) {
 }
 
 func (fst fileTorrentImplIO) WriteAt(p []byte, off int64) (n int, err error) {
-	for i, e := range fst.fts.segmentLocater.LocateIter(
-		segments.Extent{off, int64(len(p))},
-	) {
-		if e.Length == 0 {
-			// An empty file: nothing to write, and mmap can't map it.
-			continue
-		}
+	for i, e := range fst.fts.fileExtents(segments.Extent{off, int64(len(p))}) {
 		if fst.fts.isPadding(i) {
 			// Padding is zeroes by definition. Data from peers that isn't will fail the piece hash.
 			n += int(e.Length)

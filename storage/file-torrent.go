@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"iter"
 	"log/slog"
 	"os"
 
@@ -56,10 +57,12 @@ func (me *fileTorrentImpl) setCompletionFromPartFiles() error {
 			continue
 		}
 		f := me.file(fileIndex)
-		if f.length() > 0 {
-			for pieceIndex := f.beginPieceIndex(); pieceIndex < f.endPieceIndex(); pieceIndex++ {
-				stored[pieceIndex] = true
-			}
+		if f.length() == 0 {
+			// No piece is stored in an empty file, so it says nothing about any.
+			continue
+		}
+		for pieceIndex := f.beginPieceIndex(); pieceIndex < f.endPieceIndex(); pieceIndex++ {
+			stored[pieceIndex] = true
 		}
 		fi, err := os.Stat(f.safeOsPath)
 		if err == nil {
@@ -168,6 +171,22 @@ func (me *fileTorrentImpl) file(index int) file {
 		Info:      me.info,
 		FileInfo:  &me.metainfoFileInfos[index],
 		fileExtra: &me.files[index],
+	}
+}
+
+// The files holding the extent, padding files too, with the part of each that it covers. An empty
+// file between two others holds none of it, so it's skipped: there's nothing in it to read, write,
+// flush or rename.
+func (me *fileTorrentImpl) fileExtents(e segments.Extent) iter.Seq2[int, segments.Extent] {
+	return func(yield func(int, segments.Extent) bool) {
+		for i, fe := range me.segmentLocater.LocateIter(e) {
+			if fe.Length == 0 {
+				continue
+			}
+			if !yield(i, fe) {
+				return
+			}
+		}
 	}
 }
 

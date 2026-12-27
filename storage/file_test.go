@@ -3,8 +3,10 @@ package storage
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"testing"
@@ -62,25 +64,12 @@ func TestDisableMmapSelectsTheClassicFileIo(t *testing.T) {
 func TestPiecesSpanningEmptyFile(t *testing.T) {
 	for _, disableMmap := range []bool{false, true} {
 		t.Run(fmt.Sprintf("DisableMmap=%v", disableMmap), func(t *testing.T) {
-			info := &metainfo.Info{
-				Name:        "t",
-				PieceLength: 4,
-				Pieces:      make([]byte, 20*4),
-				Files: []metainfo.FileInfo{
-					{Path: []string{"a"}, Length: 6},
-					{Path: []string{"empty"}, Length: 0},
-					{Path: []string{"b"}, Length: 10},
-				},
-			}
 			dir := t.TempDir()
-			s := NewFileOpts(NewFileClientOpts{
+			info, tor := openEmptyFileTorrent(t, NewFileClientOpts{
 				ClientBaseDir:   dir,
 				PieceCompletion: NewMapPieceCompletion(),
 				DisableMmap:     disableMmap,
 			})
-			defer s.Close()
-			tor, err := s.OpenTorrent(context.Background(), info, metainfo.Hash{})
-			qt.Assert(t, qt.IsNil(err))
 			defer tor.Close()
 			data := []byte("abcdefghijklmnop")
 			for i := range 4 {
@@ -106,6 +95,198 @@ func TestPiecesSpanningEmptyFile(t *testing.T) {
 			qt.Check(t, qt.Equals(fi.Size(), int64(0)))
 			_, err = os.Stat(filepath.Join(dir, "t", "empty.part"))
 			qt.Check(t, qt.ErrorIs(err, os.ErrNotExist))
+		})
+	}
+}
+
+// Opens storage for a torrent with an empty file between two others.
+func openEmptyFileTorrent(t *testing.T, opts NewFileClientOpts) (*metainfo.Info, TorrentImpl) {
+	info := &metainfo.Info{
+		Name:        "t",
+		PieceLength: 4,
+		Pieces:      make([]byte, 20*4),
+		Files: []metainfo.FileInfo{
+			{Path: []string{"a"}, Length: 6},
+			{Path: []string{"empty"}, Length: 0},
+			{Path: []string{"b"}, Length: 10},
+		},
+	}
+	s := NewFileOpts(opts)
+	t.Cleanup(func() { s.Close() })
+	tor, err := s.OpenTorrent(context.Background(), info, metainfo.Hash{})
+	qt.Assert(t, qt.IsNil(err))
+	return info, tor
+}
+
+// Flushing a piece that spans an empty file syncs the files around it. The empty file has no part
+// file to sync.
+func TestFlushPieceSpanningEmptyFile(t *testing.T) {
+	for _, disableMmap := range []bool{false, true} {
+		t.Run(fmt.Sprintf("DisableMmap=%v", disableMmap), func(t *testing.T) {
+			info, tor := openEmptyFileTorrent(t, NewFileClientOpts{
+				ClientBaseDir:   t.TempDir(),
+				PieceCompletion: NewMapPieceCompletion(),
+				DisableMmap:     disableMmap,
+			})
+			defer tor.Close()
+			p := tor.Piece(info.Piece(1))
+			_, err := p.WriteAt([]byte("efgh"), 0)
+			qt.Assert(t, qt.IsNil(err))
+			qt.Check(t, qt.IsNil(p.(*filePieceImpl).Flush()))
+		})
+	}
+}
+
+// A piece that spans an empty file and fails its hash leaves the empty file alone, so the torrent
+// still completes after a restart, and every file gets its final name.
+func TestRestartAfterBadPieceSpanningEmptyFile(t *testing.T) {
+	for _, disableMmap := range []bool{false, true} {
+		t.Run(fmt.Sprintf("DisableMmap=%v", disableMmap), func(t *testing.T) {
+			dir := t.TempDir()
+			opts := NewFileClientOpts{
+				ClientBaseDir:   dir,
+				PieceCompletion: NewMapPieceCompletion(),
+				DisableMmap:     disableMmap,
+			}
+			info, tor := openEmptyFileTorrent(t, opts)
+			p := tor.Piece(info.Piece(1))
+			_, err := p.WriteAt([]byte("XXXX"), 0)
+			qt.Assert(t, qt.IsNil(err))
+			qt.Assert(t, qt.IsNil(p.MarkNotComplete()))
+			qt.Assert(t, qt.IsNil(tor.Close()))
+			info, tor = openEmptyFileTorrent(t, opts)
+			defer tor.Close()
+			data := []byte("abcdefghijklmnop")
+			// The piece spanning the empty file comes last, so it's the one that completes a and b.
+			for _, i := range []int{0, 2, 3, 1} {
+				p := tor.Piece(info.Piece(i))
+				_, err := p.WriteAt(data[i*4:i*4+4], 0)
+				qt.Assert(t, qt.IsNil(err), qt.Commentf("piece %v", i))
+				qt.Assert(t, qt.IsNil(p.MarkComplete()), qt.Commentf("piece %v", i))
+			}
+			for _, name := range []string{"a", "empty", "b"} {
+				_, err := os.Stat(filepath.Join(dir, "t", name))
+				qt.Check(t, qt.IsNil(err), qt.Commentf("%v", name))
+				_, err = os.Stat(filepath.Join(dir, "t", name+".part"))
+				qt.Check(t, qt.ErrorIs(err, os.ErrNotExist), qt.Commentf("%v.part", name))
+			}
+		})
+	}
+}
+
+// A piece that spans an empty file stays complete when the empty file goes missing: none of the
+// piece is stored in it.
+func TestCompletionOfPieceSpanningMissingEmptyFile(t *testing.T) {
+	dir := t.TempDir()
+	info, tor := openEmptyFileTorrent(t, NewFileClientOpts{
+		ClientBaseDir:   dir,
+		PieceCompletion: NewMapPieceCompletion(),
+	})
+	defer tor.Close()
+	p := tor.Piece(info.Piece(1))
+	_, err := p.WriteAt([]byte("efgh"), 0)
+	qt.Assert(t, qt.IsNil(err))
+	qt.Assert(t, qt.IsNil(p.MarkComplete()))
+	qt.Assert(t, qt.IsNil(os.Remove(filepath.Join(dir, "t", "empty"))))
+	qt.Check(t, qt.Equals(p.Completion(), Completion{Complete: true, Ok: true}))
+}
+
+// Data that something else left in the empty file says nothing about the piece that spans it: the
+// piece is still complete when the torrent is opened again.
+func TestOpenWithDataInEmptyFile(t *testing.T) {
+	dir := t.TempDir()
+	open := func() (*metainfo.Info, TorrentImpl) {
+		return openEmptyFileTorrent(t, NewFileClientOpts{
+			ClientBaseDir:   dir,
+			PieceCompletion: NewMapPieceCompletion(),
+		})
+	}
+	info, tor := open()
+	data := []byte("abcdefghijklmnop")
+	for i := range 4 {
+		p := tor.Piece(info.Piece(i))
+		_, err := p.WriteAt(data[i*4:i*4+4], 0)
+		qt.Assert(t, qt.IsNil(err), qt.Commentf("piece %v", i))
+		qt.Assert(t, qt.IsNil(p.MarkComplete()), qt.Commentf("piece %v", i))
+	}
+	qt.Assert(t, qt.IsNil(tor.Close()))
+	qt.Assert(t, qt.IsNil(os.WriteFile(filepath.Join(dir, "t", "empty"), []byte("x"), 0o644)))
+	info, tor = open()
+	defer tor.Close()
+	for i := range 4 {
+		qt.Check(t, qt.Equals(tor.Piece(info.Piece(i)).Completion(), Completion{Complete: true, Ok: true}), qt.Commentf("piece %v", i))
+	}
+}
+
+// Records the files flushed, and fails the flush of those named in fail without flushing them.
+type flushRecorder struct {
+	fileIo
+	flushed []string
+	fail    map[string]error
+}
+
+func (me *flushRecorder) flush(name string, offset, nbytes int64) error {
+	base := filepath.Base(name)
+	me.flushed = append(me.flushed, base)
+	if err := me.fail[base]; err != nil {
+		return err
+	}
+	return me.fileIo.flush(name, offset, nbytes)
+}
+
+// Flushing a piece flushes every file it's in. A file that fails doesn't stop the ones after it, and
+// neither does a complete file, which has its final name and no part file left.
+func TestFlushPieceInFailingAndCompleteFiles(t *testing.T) {
+	for _, disableMmap := range []bool{false, true} {
+		t.Run(fmt.Sprintf("DisableMmap=%v", disableMmap), func(t *testing.T) {
+			info := &metainfo.Info{
+				Name:        "t",
+				PieceLength: 4,
+				Pieces:      make([]byte, 20*4),
+				Files: []metainfo.FileInfo{
+					{Path: []string{"a"}, Length: 6},
+					{Path: []string{"b"}, Length: 10},
+				},
+			}
+			dir := t.TempDir()
+			var logs bytes.Buffer
+			s := NewFileOpts(NewFileClientOpts{
+				ClientBaseDir:   dir,
+				PieceCompletion: NewMapPieceCompletion(),
+				DisableMmap:     disableMmap,
+				Logger:          slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn})),
+			})
+			defer s.Close()
+			tor, err := s.OpenTorrent(context.Background(), info, metainfo.Hash{})
+			qt.Assert(t, qt.IsNil(err))
+			defer tor.Close()
+			// Piece 1 is in both files.
+			p := tor.Piece(info.Piece(1)).(*filePieceImpl)
+			failed := errors.New("flush failed")
+			rec := &flushRecorder{fileIo: p.t.io, fail: map[string]error{"a.part": failed}}
+			p.t.io = rec
+			_, err = p.WriteAt([]byte("efgh"), 0)
+			qt.Assert(t, qt.IsNil(err))
+			qt.Check(t, qt.ErrorIs(p.Flush(), failed))
+			qt.Check(t, qt.DeepEquals(rec.flushed, []string{"a.part", "b.part"}))
+
+			rec.fail = nil
+			rec.flushed = nil
+			_, err = tor.Piece(info.Piece(0)).WriteAt([]byte("abcd"), 0)
+			qt.Assert(t, qt.IsNil(err))
+			qt.Assert(t, qt.IsNil(tor.Piece(info.Piece(0)).MarkComplete()))
+			qt.Assert(t, qt.IsNil(p.MarkComplete()))
+			// The complete file is flushed before it gets its final name.
+			qt.Check(t, qt.DeepEquals(rec.flushed, []string{"a.part"}))
+			_, err = os.Stat(filepath.Join(dir, "t", "a.part"))
+			qt.Assert(t, qt.ErrorIs(err, os.ErrNotExist))
+			rec.flushed = nil
+			qt.Check(t, qt.IsNil(p.Flush()))
+			qt.Check(t, qt.DeepEquals(rec.flushed, []string{"a.part", "b.part"}))
+			// Promoting the complete file again, as a second piece completing at the same time does,
+			// finds nothing to do.
+			qt.Check(t, qt.IsNil(p.promotePartFile(p.t.file(0))))
+			qt.Check(t, qt.Equals(logs.String(), ""))
 		})
 	}
 }

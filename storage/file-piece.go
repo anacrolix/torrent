@@ -37,12 +37,16 @@ func (me *filePieceImpl) Flush() (err error) {
 		file := me.t.file(fileIndex)
 		name := me.t.pathForWrite(&file)
 		err1 := me.t.io.flush(name, extent.Start, extent.Length)
+		if errors.Is(err1, fs.ErrNotExist) {
+			// Nothing to flush in a file that isn't there. A complete file has no part file, and its
+			// data was flushed before it got its final name.
+			continue
+		}
 		if err1 != nil {
 			err = errors.Join(err, fmt.Errorf("flushing %q:%v+%v: %w", name, extent.Start, extent.Length, err1))
-			return
 		}
 	}
-	return nil
+	return
 }
 
 func (me *filePieceImpl) logger() *slog.Logger {
@@ -63,7 +67,7 @@ func (me *filePieceImpl) extent() segments.Extent {
 // The extents of the piece in files that are stored. Padding files aren't.
 func (me *filePieceImpl) fileExtents() iter.Seq2[int, segments.Extent] {
 	return func(yield func(int, segments.Extent) bool) {
-		for i, e := range me.t.segmentLocater.LocateIter(me.extent()) {
+		for i, e := range me.t.fileExtents(me.extent()) {
 			if me.t.isPadding(i) {
 				continue
 			}
@@ -109,7 +113,7 @@ func (me *filePieceImpl) iterFileSegments() iter.Seq2[int, segments.Extent] {
 	return func(yield func(int, segments.Extent) bool) {
 		pieceExtent := me.extent()
 		noFiles := true
-		for i, extent := range me.t.segmentLocater.LocateIter(pieceExtent) {
+		for i, extent := range me.t.fileExtents(pieceExtent) {
 			noFiles = false
 			if !yield(i, extent) {
 				return
@@ -122,9 +126,6 @@ func (me *filePieceImpl) iterFileSegments() iter.Seq2[int, segments.Extent] {
 // Reports whether a file of the piece is missing or too short to hold its part of it.
 func (me *filePieceImpl) dataMissing() bool {
 	for i, extent := range me.fileExtents() {
-		if extent.Length == 0 {
-			continue
-		}
 		file := me.t.file(i)
 		file.mu.RLock()
 		s, err := os.Stat(file.safeOsPath)
@@ -372,7 +373,8 @@ func (me *filePieceImpl) promotePartFile(f file) (err error) {
 	}
 	// Flush the part file before promotion so its contents are durable.
 	err = me.t.io.flush(f.partFilePath(), 0, f.length())
-	if err != nil {
+	// Another piece of the file can have promoted it already.
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		me.logger().Warn("error flushing file before promotion", "file", f.partFilePath(), "err", err)
 		err = nil
 	}
@@ -494,9 +496,6 @@ func (me *limitWriter) Write(p []byte) (n int, err error) {
 }
 
 func (me *filePieceImpl) writeFileTo(w io.Writer, fileIndex int, extent segments.Extent) (written int64, err error) {
-	if extent.Length == 0 {
-		return
-	}
 	if me.t.isPadding(fileIndex) {
 		return zeroio.WriteZeroes(w, extent.Length)
 	}

@@ -4,6 +4,7 @@ import (
 	"compress/gzip"
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -123,4 +124,48 @@ func TestMetainfoSourceContentLengthBounded(t *testing.T) {
 	defer s.Close()
 	_, err := getTorrentSource(context.Background(), s.URL, s.Client())
 	qt.Assert(t, qt.IsTrue(errors.Is(err, errMetainfoSourceTooLarge)), qt.Commentf("%v", err))
+}
+
+type sourceErrorLogHandler struct {
+	logged chan<- struct{}
+}
+
+func (h sourceErrorLogHandler) Enabled(context.Context, slog.Level) bool { return true }
+
+func (h sourceErrorLogHandler) Handle(_ context.Context, r slog.Record) error {
+	if r.Message == "error using torrent source" {
+		select {
+		case h.logged <- struct{}{}:
+		default:
+		}
+	}
+	return nil
+}
+
+func (h sourceErrorLogHandler) WithAttrs([]slog.Attr) slog.Handler { return h }
+
+func (h sourceErrorLogHandler) WithGroup(string) slog.Handler { return h }
+
+func TestMetainfoSourceErrorLogWithWebSeeds(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "unavailable", http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+
+	logged := make(chan struct{}, 1)
+	cfg := TestingConfig(t)
+	cfg.Slogger = slog.New(sourceErrorLogHandler{logged: logged})
+	cl, err := NewClient(cfg)
+	qt.Assert(t, qt.IsNil(err))
+	defer cl.Close()
+
+	tt, _ := cl.AddTorrentOpt(AddTorrentOpts{InfoHash: metainfo.HashBytes([]byte("source error"))})
+	tt.SetDisplayName("source error")
+	tt.AddSources([]string{srv.URL})
+	tt.AddWebSeeds([]string{"http://127.0.0.1:1/a/", "http://127.0.0.1:1/b/"})
+	select {
+	case <-logged:
+	case <-time.After(5 * time.Second):
+		t.Fatal("source error was not logged")
+	}
 }

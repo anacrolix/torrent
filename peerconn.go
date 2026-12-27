@@ -90,7 +90,7 @@ type PeerConn struct {
 	// PeerExtensionIDs and PeerPrefersEncryption, keep their selectors on PeerConn.
 	peerExtendedHandshake
 
-	// The torrent whose download limiter limits this connection's reads (torrent_rate.go). Set
+	// The torrent whose download limiter limits this connection's reads (torrent-rate.go). Set
 	// with t, and read by the reading goroutine, which can't take the client lock.
 	limitedBy atomic.Pointer[Torrent]
 
@@ -98,6 +98,10 @@ type PeerConn struct {
 
 	// BEP 52
 	v2 bool
+
+	// BEP 16. We only tell the peer about one piece at a time (superSeedOffer), see superseed.go.
+	superSeeding   bool
+	superSeedOffer g.Option[pieceIndex]
 
 	// A string that should identify the PeerConn's net.Conn endpoints. The net.Conn could
 	// be wrapping WebRTC, uTP, or TCP etc. Used in writing the conn status for peers.
@@ -1026,6 +1030,23 @@ func (c *PeerConn) onPeerSentPort(port uint16) {
 	})
 }
 
+// Read loops reuse their 128 KiB read buffers: peers that connect and drop soon after the handshake
+// would otherwise allocate a new one per connection.
+var readLoopReaders sync.Pool
+
+func getReadLoopReader(r io.Reader) *bufio.Reader {
+	if br, ok := readLoopReaders.Get().(*bufio.Reader); ok {
+		br.Reset(r)
+		return br
+	}
+	return bufio.NewReaderSize(r, 1<<17)
+}
+
+func putReadLoopReader(br *bufio.Reader) {
+	br.Reset(nil)
+	readLoopReaders.Put(br)
+}
+
 func (c *PeerConn) mainReadLoop() (err error) {
 	defer func() {
 		if err != nil {
@@ -1047,8 +1068,10 @@ func (c *PeerConn) mainReadLoop() (err error) {
 		t.lockDomain()
 		st.finishChunkWrites()
 	}()
+	br := getReadLoopReader(c.r)
+	defer putReadLoopReader(br)
 	decoder := pp.Decoder{
-		R:         bufio.NewReaderSize(c.r, 1<<17),
+		R:         br,
 		MaxLength: 4 * pp.Integer(max(int64(t.chunkSize), defaultChunkSize)),
 		Pool:      &t.chunkPool,
 	}
@@ -1678,6 +1701,7 @@ func (pc *PeerConn) bitExtensionEnabled(bit pp.ExtensionBit) bool {
 }
 
 func (cn *PeerConn) peerPiecesChanged() {
+	cn.t.superSeedUpdate()
 	cn.t.maybeDropMutuallyCompletePeer(cn)
 }
 

@@ -26,6 +26,17 @@ type FileInfo struct {
 	TorrentOffset int64                   `bencode:"-" json:"-"`
 }
 
+// PathComponents returns the file's path relative to where the torrent's data is kept: the
+// torrent's name followed by the file's path, as storage and webseeds lay it out. A file without a
+// path of its own is named by the whole name, and slashes in it separate components.
+func (fi *FileInfo) PathComponents(info *Info) []string {
+	path := fi.BestPath()
+	if len(path) == 0 {
+		return strings.Split(info.BestName(), "/")
+	}
+	return append([]string{info.BestName()}, path...)
+}
+
 func (fi *FileInfo) DisplayPath(info *Info) string {
 	if info.IsDir() {
 		return strings.Join(fi.BestPath(), "/")

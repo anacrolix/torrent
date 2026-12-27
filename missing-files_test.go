@@ -36,7 +36,7 @@ func TestPiecesOfMissingDataAreNotQueuedForHash(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
 			if tc.have != nil {
-				path := filepath.Join(dir, "v2multi", "data.bin")
+				path := filepath.Join(dir, "data.bin")
 				qt.Assert(t, qt.IsNil(os.MkdirAll(filepath.Dir(path), 0o755)))
 				qt.Assert(t, qt.IsNil(os.WriteFile(path, tc.have, 0o644)))
 			}

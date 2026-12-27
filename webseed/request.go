@@ -34,15 +34,11 @@ func defaultPathEscaper(pathComps []string) string {
 	return strings.Join(ret, "/")
 }
 
-func trailingPath(
-	infoName string,
-	fileComps []string,
-	pathEscaper PathEscaper,
-) string {
+func trailingPath(comps []string, pathEscaper PathEscaper) string {
 	if pathEscaper == nil {
 		pathEscaper = defaultPathEscaper
 	}
-	return pathEscaper(append([]string{infoName}, fileComps...))
+	return pathEscaper(comps)
 }
 
 // Creates a request per BEP 19.
@@ -55,7 +51,7 @@ func urlForFileIndex(
 	if strings.HasSuffix(url_, "/") {
 		// BEP specifies that we append the file path. We need to escape each component of the path
 		// for things like spaces and '#'.
-		url_ += trailingPath(info.BestName(), fileInfo.BestPath(), pathEscaper)
+		url_ += trailingPath(fileInfo.PathComponents(info), pathEscaper)
 	}
 	return url_
 }

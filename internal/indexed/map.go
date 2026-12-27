@@ -49,7 +49,7 @@ func (me *Map[K, V]) Alter(key K, updateFunc func(V, bool) (V, bool)) {
 }
 
 func (me *Map[K, V]) Get(k K) (v V, ok bool) {
-	return GetEq(me, Pair[K, V]{Left: k}).Map(pairMapRight).AsTuple()
+	return optionMap(pairMapRight, GetEq(me, Pair[K, V]{Left: k})).AsTuple()
 }
 
 func (me *Map[K, V]) ContainsKey(k K) bool {
@@ -82,7 +82,7 @@ func (me *Map[K, V]) OnValueChange(do mapTriggerFunc[K, V]) {
 		} else {
 			key = new.Unwrap().Left
 		}
-		do(key, old.Map(pairMapRight), new.Map(pairMapRight))
+		do(key, optionMap(pairMapRight, old), optionMap(pairMapRight, new))
 	})
 }
 

@@ -241,11 +241,7 @@ func makeEncodeFields(t reflect.Type) (fs []encodeField) {
 		if f.PkgPath != "" {
 			continue
 		}
-		if f.Anonymous {
-			t := f.Type
-			if t.Kind() == reflect.Pointer {
-				t = t.Elem()
-			}
+		if t, ok := embeddedStruct(f); ok {
 			anonEFs := makeEncodeFields(t)
 			for aefi := range anonEFs {
 				anonEF := anonEFs[aefi]

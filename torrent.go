@@ -228,6 +228,9 @@ type Torrent struct {
 
 	smartBanCache smartBanCache
 
+	// Pieces that only have some of their chunks requested. See Piece.SetRequestWindow.
+	pieceRequestWindows map[pieceIndex]pieceRequestWindow
+
 	// Large allocations reused between request state updates.
 	requestPieceStates peerRequestPieceStates
 	requestIndexes     []RequestIndex
@@ -3745,23 +3748,26 @@ func (t *Torrent) pieceIndexOfRequestIndex(ri RequestIndex) pieceIndex {
 	return pieceIndex(ri / t.chunksPerRegularPiece())
 }
 
-func (t *Torrent) iterUndirtiedRequestIndexesInPiece(
+// Calls f with the chunks of the piece that haven't arrived and may be requested from peers: see
+// Piece.SetRequestWindow.
+func (t *Torrent) iterRequestableRequestIndexesInPiece(
 	reuseIter *typedRoaring.Iterator[RequestIndex],
 	piece pieceIndex,
 	f func(RequestIndex),
 ) {
+	begin, end := t.pieceRequestIndexWindow(piece)
+	if begin >= end {
+		return
+	}
 	reuseIter.Initialize(&t.dirtyChunks)
-	pieceRequestIndexOffset := t.pieceRequestIndexBegin(piece)
-	iterBitmapUnsetInRange(
-		reuseIter,
-		pieceRequestIndexOffset, pieceRequestIndexOffset+t.pieceNumChunks(piece),
-		f,
-	)
+	iterBitmapUnsetInRange(reuseIter, begin, end, f)
 }
 
 type requestState struct {
 	peer weak.Pointer[PeerConn]
 	when time.Time
+	// When the chunk is expected, by the RequestPacer of the peer. Zero without one.
+	due time.Time
 }
 
 // Returns an error if a received chunk is out of bounds in some way.

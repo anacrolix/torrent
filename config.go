@@ -158,6 +158,18 @@ type ClientConfig struct {
 	// tunnelled path it is not.
 	StealRequestGrace time.Duration
 
+	// Makes the RequestPacer of a new connection, for a torrent with chunks of this size. It's called
+	// with the Client locked. If it's nil, which is the default, the number of requests to a peer
+	// grows with what is wanted, up to the peer's limit, and peers steal requests from those that
+	// have more.
+	//
+	// With it set, what a peer is asked for is up to its pacer. Also, chunks are then requested in
+	// the order they're wanted, whether or not another peer has been asked for them, and
+	// StealRequestGrace doesn't apply. This is for streaming, where a slow peer mustn't hold a chunk
+	// that's needed soon. Requests for pieces that stop being wanted aren't cancelled: see
+	// Piece.SetRequestWindow.
+	NewRequestPacer func(chunkSize int) RequestPacer
+
 	// User-provided Client peer ID. If not present, one is generated automatically.
 	PeerID string
 	// For the bittorrent protocol.

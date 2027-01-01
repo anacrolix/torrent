@@ -53,6 +53,8 @@ func (me *boltPiece) MarkNotComplete() error {
 	return me.pc().Set(me.pk(), g.Some(false))
 }
 
+func (*boltPiece) KeepsDataWhenNotComplete() bool { return true }
+
 func (me *boltPiece) ReadAt(b []byte, off int64) (n int, err error) {
 	err = me.db.View(func(tx *bbolt.Tx) error {
 		db := tx.Bucket(dataBucketKey)

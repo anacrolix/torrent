@@ -125,14 +125,18 @@ func (p *desiredPeerRequests) lessByValue(leftRequest, rightRequest RequestIndex
 	}
 	leftPeer := t.requestingPeer(leftRequest)
 	rightPeer := t.requestingPeer(rightRequest)
-	// Prefer chunks already requested from this peer.
-	ml = ml.Bool(rightPeer == p.peer, leftPeer == p.peer)
-	// Prefer unrequested chunks.
-	ml = ml.Bool(rightPeer == nil, leftPeer == nil)
-	if ml.Ok() {
-		return ml.MustLess()
+	paced := p.peer.pacing.enabled()
+	if !paced {
+		// Prefer chunks already requested from this peer.
+		ml = ml.Bool(rightPeer == p.peer, leftPeer == p.peer)
+		// Prefer unrequested chunks.
+		ml = ml.Bool(rightPeer == nil, leftPeer == nil)
+		if ml.Ok() {
+			return ml.MustLess()
+		}
 	}
-	if leftPeer != nil {
+	// With a pacer the order is that in which chunks are wanted, whoever has been asked for them.
+	if leftPeer != nil && !paced {
 		// The right peer should also be set, or we'd have resolved the computation by now.
 		ml = ml.Then(cmp.Compare(
 			rightPeer.wireState.NumRequests(),
@@ -182,8 +186,9 @@ type desiredRequestState struct {
 	Interested bool
 }
 
+// For requests to peers, web seeds have their own.
 func (cl *Client) getRequestablePieces(key clientPieceRequestOrderKeySumType, f requestStrategy.RequestPieceFunc) {
-	input := key.getRequestStrategyInput(cl)
+	input := peerRequestStrategyInput{key.getRequestStrategyInput(cl)}
 	order := cl.pieceRequestOrder[key].pieces
 	requestStrategy.GetRequestablePieces(input, order, f)
 }
@@ -216,6 +221,10 @@ func (p *PeerConn) getDesiredRequestState() (desired desiredRequestState) {
 	}
 	candidateLimit := p.requestCandidateLimit()
 	var stealCandidates []RequestIndex
+	paced := p.pacing.enabled()
+	p.pacing.waiting = false
+	// How many of the candidates can be requested without taking them over, with a pacer.
+	free := 0
 	requestHeap.pieceStates.Clear()
 	requestHeap.pieceStatesGen = t.requestPieceStates.gen
 	t.logPieceRequestOrder()
@@ -231,7 +240,7 @@ func (p *PeerConn) getDesiredRequestState() (desired desiredRequestState) {
 			}
 			requestHeap.pieceStates.Set(pieceIndex, pieceExtra)
 			allowedFast := p.wireState.PeerAllowedFast().Contains(pieceIndex)
-			t.iterUndirtiedRequestIndexesInPiece(&it, pieceIndex, func(r requestStrategy.RequestIndex) {
+			t.iterRequestableRequestIndexesInPiece(&it, pieceIndex, func(r requestStrategy.RequestIndex) {
 				if !allowedFast {
 					// We must signal interest to request this. TODO: We could set interested if the
 					// peers pieces (minus the allowed fast set) overlap with our missing pieces if
@@ -245,6 +254,21 @@ func (p *PeerConn) getDesiredRequestState() (desired desiredRequestState) {
 						// We can't request this right now.
 						return
 					}
+				}
+				if paced {
+					// Those that other peers have, or that must be skipped, are left for
+					// applyRequestState to sort out, when they're in the order they're wanted. They
+					// don't count towards the limit, or there might be nothing else left. There are no
+					// more of them than requests in the Torrent.
+					existing := t.requestingPeer(r)
+					if (existing == nil || existing == p) && !p.pacingMustSkip(r) {
+						if free >= candidateLimit {
+							return
+						}
+						free++
+					}
+					requestHeap.requestIndexes = append(requestHeap.requestIndexes, r)
+					return
 				}
 				cancelled := &p.requestIndexes().Cancelled
 				if !cancelled.IsEmpty() && cancelled.Contains(r) {
@@ -263,6 +287,9 @@ func (p *PeerConn) getDesiredRequestState() (desired desiredRequestState) {
 					stealCandidates = append(stealCandidates, r)
 				}
 			})
+			if paced {
+				return free < candidateLimit
+			}
 			return len(requestHeap.requestIndexes) < candidateLimit
 		},
 	)
@@ -316,6 +343,9 @@ func (p *PeerConn) updateRequestsWithReason(reason updateRequestReason) {
 			panic(since)
 		}
 	}
+	if reason != peerUpdateRequestsRemoteRejectReason && reason != peerUpdateRequestsPacingReason {
+		clear(p.pacing.rejected)
+	}
 	if p.t.cl.config.Debug {
 		p.logger.Slogger().Debug("updating requests", "reason", p.needRequestUpdate)
 	}
@@ -330,12 +360,18 @@ func (p *PeerConn) updateRequestsWithReason(reason updateRequestReason) {
 	// called with this reason?
 	p.needRequestUpdate = ""
 	p.lastRequestUpdate = time.Now()
+	if p.pacing.enabled() {
+		p.retryRequestPacing()
+	}
 	if enableUpdateRequestsTimer {
 		p.updateRequestsTimer.Reset(updateRequestsTimerDuration)
 	}
 }
 
 func (p *PeerConn) updateRequests() {
+	if p.pacing.enabled() {
+		p.updateRequestPacingLimit()
+	}
 	next := p.getDesiredRequestState()
 	p.applyRequestState(next)
 	p.t.cacheNextRequestIndexesForReuse(next.Requests.requestIndexes)
@@ -389,8 +425,15 @@ func (p *PeerConn) applyRequestState(next desiredRequestState) {
 
 	t := p.t
 	originalRequestCount := current.Requests.GetCardinality()
+	paced := p.pacing.enabled()
+	wantedBefore := -1 // the chunk being looked at
 	for requestHeap.Len() > 0 {
 		numPending := maxRequests(current.Requests.GetCardinality() + current.Cancelled.GetCardinality())
+		if paced && numPending < p.PeerMaxRequests {
+			// The peer needn't answer the cancels before it's asked for what's wanted now. That would
+			// cost a round-trip after every seek.
+			numPending = maxRequests(current.Requests.GetCardinality())
+		}
 		if numPending >= p.nominalMaxRequests() {
 			break
 		}
@@ -398,21 +441,42 @@ func (p *PeerConn) applyRequestState(next desiredRequestState) {
 		if cap(next.Requests.requestIndexes) != cap(orig) {
 			panic("changed")
 		}
+		wantedBefore++
+		if paced && p.pacingMustSkip(req) {
+			continue
+		}
+		existing := t.requestingPeer(req)
 
 		// don't add requests on receipt of a reject - because this causes request back
 		// to potentially permanently unresponsive peers - which just adds network noise.  If
 		// the peer can handle more requests it will send an "unchoked" message - which
 		// will cause it to get added back to the request queue
 		if p.needRequestUpdate == peerUpdateRequestsRemoteRejectReason {
+			if existing != p {
+				p.pacing.waiting = true
+			}
 			continue
 		}
 
-		existing := t.requestingPeer(req)
 		if existing != nil && existing != p {
 			// don't steal on cancel - because this is triggered by t.cancelRequest below
 			// which means that the cancelled can immediately try to steal back a request
 			// it has lost which can lead to circular cancel/add processing
 			if p.needRequestUpdate == peerUpdateRequestsPeerCancelReason {
+				p.pacing.waiting = true
+				continue
+			}
+
+			if paced {
+				if !p.pacerTakesOver(req, wantedBefore) {
+					p.pacing.waiting = true
+					continue
+				}
+				t.cancelRequest(req)
+				more = p.mustRequest(req)
+				if !more {
+					break
+				}
 				continue
 			}
 

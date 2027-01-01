@@ -110,6 +110,8 @@ func (sp mmapStoragePiece) MarkNotComplete() error {
 	return sp.t.pc.Set(sp.pieceKey(), g.Some(false))
 }
 
+func (mmapStoragePiece) KeepsDataWhenNotComplete() bool { return true }
+
 func mMapTorrent(md *metainfo.Info, location string) (mms *mmapSpan.MMapSpan, err error) {
 	var mMaps []FileMapping
 	defer func() {

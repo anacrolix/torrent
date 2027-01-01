@@ -46,6 +46,7 @@ type TorrentImpl struct {
 //
 //		io.WriterTo, such as when a piece supports a more efficient way to write out incomplete chunks.
 //		SelfHashing, such as when a piece supports a more efficient way to hash its contents.
+//		IncompleteDataKeeper, if part of a complete piece can be forgotten.
 //	 	PieceReaderer when it has a stateful Reader interface that is more efficient.
 type PieceImpl interface {
 	// These interfaces are not as strict as normally required. They can
@@ -82,6 +83,14 @@ type SelfHashing interface {
 // Piece supports dedicated reader.
 type PieceReaderer interface {
 	NewReader() (PieceReader, error)
+}
+
+// Optional for a PieceImpl, and required to forget part of a complete piece: see
+// torrent.Piece.ForgetChunks.
+type IncompleteDataKeeper interface {
+	// Whether the data of a complete piece can still be read, and the missing parts of it written,
+	// after MarkNotComplete.
+	KeepsDataWhenNotComplete() bool
 }
 
 type PieceReader interface {

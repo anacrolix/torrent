@@ -1348,6 +1348,8 @@ func (p *PeerConn) initUpdateRequestsTimer() {
 	}
 	if enableUpdateRequestsTimer {
 		p.updateRequestsTimer = newReleasedTimer(math.MaxInt64, p.updateRequestsTimerFunc)
+	} else if p.pacing.enabled() {
+		p.updateRequestsTimer = newReleasedTimer(math.MaxInt64, p.requestPacingTimerFunc)
 	}
 }
 

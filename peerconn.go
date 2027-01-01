@@ -83,6 +83,7 @@ type PeerConn struct {
 	updateRequestsTimer  *releasedTimer
 	lastRequestUpdate    time.Time
 	peakRequests         maxRequests
+	pacing               requestPacing
 	lastBecameInterested time.Time
 	priorInterest        time.Duration
 
@@ -1622,6 +1623,9 @@ func (c *PeerConn) setTorrent(t *Torrent) {
 	panicif.NotNil(c.t)
 	c.t = t
 	c.limitedBy.Store(t)
+	if f := t.cl.config.NewRequestPacer; f != nil {
+		c.pacing.pacer = f(int(t.chunkSize))
+	}
 	c.initClosedCtx(c.t.closedCtx)
 	c.setPeerLoggers(t.logger, t.slogger())
 	c.reconcileHandshakeStats()
@@ -1937,6 +1941,9 @@ func (pc *PeerConn) onHashRequest(msg *pp.Message) error {
 
 // The actual value to use as the maximum outbound requests.
 func (cn *PeerConn) nominalMaxRequests() maxRequests {
+	if cn.pacing.enabled() {
+		return max(1, cn.pacing.limit)
+	}
 	return max(1, min(cn.PeerMaxRequests, cn.peakRequests*2, maxLocalToRemoteRequests))
 }
 
@@ -2131,11 +2138,17 @@ func (cn *PeerConn) request(r RequestIndex) (more bool, err error) {
 		return true, errors.New("too many outstanding requests")
 	}
 	ppReq := cn.t.requestIndexToRequest(r)
+	now := time.Now()
+	var due time.Time
+	if cn.pacing.enabled() {
+		due = cn.pacing.pacer.Sent(now, cn.wireState.NumRequests())
+	}
 	panicif.False(cn.wireState.SentRequest(ppReq))
 	cn.requestIndexes().Requests.Add(r)
 	cn.t.requestState[r] = requestState{
 		peer: weak.Make(cn),
-		when: time.Now(),
+		when: now,
+		due:  due,
 	}
 	cn.updateExpectingChunks()
 	for _, f := range cn.callbacks.SentRequest {
@@ -2185,6 +2198,7 @@ func (c *PeerConn) remoteRejectedRequest(req Request) bool {
 	}
 	r := c.repliedRequest(req, outstanding)
 	if outstanding {
+		c.pacing.onRejected(r)
 		c.onDeletedRequest(r)
 		c.decPeakRequests()
 	}
@@ -2285,6 +2299,10 @@ func (p *PeerConn) uncancelledRequests() uint64 {
 }
 
 func (p *PeerConn) isLowOnRequests() bool {
+	if p.pacing.enabled() {
+		// Refill before the queue runs dry, it's no longer than it has to be.
+		return p.wireState.NumRequests() <= p.pacing.limit/2
+	}
 	return p.wireState.LowOnRequests()
 }
 
@@ -2359,6 +2377,9 @@ func (c *PeerConn) checkReceivedChunk(req RequestIndex, msg *pp.Message, ppReq R
 		}
 		if requested {
 			c.onDeletedRequest(req)
+		}
+		if c.pacing.enabled() {
+			c.pacing.pacer.Received(time.Now(), len(msg.Piece))
 		}
 		if intended {
 			if c.isLowOnRequests() {

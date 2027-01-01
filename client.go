@@ -143,6 +143,17 @@ type clientWebseedState struct {
 	activeWebseedRequests map[webseedUniqueRequestKey]*webseedRequest
 	aprioriMap            map[webseedUniqueRequestKey]aprioriMapValue
 	heapSlice             []webseedRequestHeapElem
+
+	// Runs scheduler: web seeds that want a request slot on their host, and the requests that
+	// have one. See request-runs.go.
+	webseedWaiters      map[webseedHostKeyHandle]map[*WebSeed]struct{}
+	webseedHostRequests map[webseedHostKeyHandle]map[*webseedRequest]*WebSeed
+	// Whether this Client uses the runs scheduler. Fixed when the Client is made.
+	requestRuns bool
+	// Counts Client.pumpWebseeds calls.
+	webseedPumps int
+	// Whether the next pump looks again at every web seed, and not only those that asked.
+	webseedLookUpAll bool
 }
 
 type ipStr string
@@ -338,6 +349,7 @@ func (cl *Client) announceKey() int32 {
 func (cl *Client) init(cfg *ClientConfig) {
 	cl.unlockHandlers.init()
 	cl.config = cfg
+	cl.requestRuns = useRequestRuns
 	cl._mu.client = cl
 	cl._mu.unlockHandlers = &cl.unlockHandlers
 	cl.initLogger()

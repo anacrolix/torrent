@@ -336,6 +336,10 @@ func (p *PeerConn) updateRequestsWithReason(reason updateRequestReason) {
 }
 
 func (p *PeerConn) updateRequests() {
+	if p.t.cl.requestRuns {
+		p.fillRequests()
+		return
+	}
 	next := p.getDesiredRequestState()
 	p.applyRequestState(next)
 	p.t.cacheNextRequestIndexesForReuse(next.Requests.requestIndexes)

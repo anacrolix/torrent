@@ -7,16 +7,12 @@ import (
 	"testing"
 
 	qt "github.com/go-quicktest/qt"
-	"github.com/google/btree"
 )
 
 func TestPrioritizedPeers(t *testing.T) {
-	pp := prioritizedPeers{
-		om: btree.New(3),
-		getPrio: func(p PeerInfo) peerPriority {
-			return bep40PriorityIgnoreError(p.addr(), IpPort{IP: net.ParseIP("0.0.0.0")})
-		},
-	}
+	pp := newPrioritizedPeers(func(p PeerInfo) peerPriority {
+		return bep40PriorityIgnoreError(p.addr(), IpPort{IP: net.ParseIP("0.0.0.0")})
+	})
 	_, ok := pp.DeleteMin()
 	qt.Check(t, qt.PanicMatches(func() { pp.PopMax() }, ".*"))
 	qt.Check(t, qt.IsFalse(ok))
@@ -74,5 +70,33 @@ func TestPrioritizedPeersAddrHash(t *testing.T) {
 			expected.WriteString(addr.String())
 			qt.Check(t, qt.Equals(item.addrHash, int64(expected.Sum64())))
 		})
+	}
+}
+
+func BenchmarkPrioritizedPeers(b *testing.B) {
+	const n = 2000
+	ps := make([]PeerInfo, n)
+	for i := range ps {
+		ps[i] = PeerInfo{Addr: ipPortAddr{IP: net.IPv4(10, byte(i>>16), byte(i>>8), byte(i)), Port: 6881}}
+	}
+	ourIp := IpPort{IP: net.ParseIP("192.0.2.1")}
+	getPrio := func(p PeerInfo) peerPriority { return bep40PriorityIgnoreError(p.addr(), ourIp) }
+	b.ReportAllocs()
+	for b.Loop() {
+		pp := newPrioritizedPeers(getPrio)
+		for _, p := range ps {
+			pp.Add(p)
+		}
+		for _, p := range ps[:n/2] {
+			pp.Add(p)
+		}
+		count := 0
+		pp.Each(func(PeerInfo) { count++ })
+		for range n / 2 {
+			pp.PopMax()
+		}
+		for pp.Len() > 0 {
+			pp.DeleteMin()
+		}
 	}
 }

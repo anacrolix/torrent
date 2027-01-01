@@ -2164,6 +2164,11 @@ func (me *PeerConn) cancel(r RequestIndex) {
 // Sets a reason to update requests, and if there wasn't already one, handle it.
 func (cn *PeerConn) onNeedUpdateRequests(reason updateRequestReason) {
 	if cn.needRequestUpdate != "" {
+		// A reject or a cancel limits what the update may request. Don't let one that is still
+		// waiting to run hide a change that calls for a full update.
+		if cn.needRequestUpdate.limitsRequests() && !reason.limitsRequests() {
+			cn.needRequestUpdate = reason
+		}
 		return
 	}
 	cn.needRequestUpdate = reason
@@ -2410,4 +2415,9 @@ func fullMessageBuffered(r *bufio.Reader) bool {
 	b, _ := r.Peek(4)
 	// Compare as uint64: on 32-bit platforms int(length) can be negative.
 	return uint64(r.Buffered()) >= 4+uint64(binary.BigEndian.Uint32(b))
+}
+
+// Whether an update for this reason holds back from making some requests. See applyRequestState.
+func (me updateRequestReason) limitsRequests() bool {
+	return me == peerUpdateRequestsRemoteRejectReason || me == peerUpdateRequestsPeerCancelReason
 }

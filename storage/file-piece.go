@@ -353,6 +353,8 @@ func (me *filePieceImpl) MarkNotComplete() (err error) {
 
 }
 
+func (*filePieceImpl) KeepsDataWhenNotComplete() bool { return true }
+
 // Whether promotePartFile could have anything to do. Pieces are written before they're marked
 // complete, so the part file for an incomplete file exists by the time its last piece completes.
 func (me *filePieceImpl) mightPromotePartFile(f file) bool {

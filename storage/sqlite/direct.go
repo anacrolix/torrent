@@ -104,6 +104,8 @@ func (p piece) MarkNotComplete() error {
 	return p.sb.SetTag("verified", false)
 }
 
+func (piece) KeepsDataWhenNotComplete() bool { return true }
+
 func (p piece) Completion() (ret storage.Completion) {
 	err := p.sb.GetTag("verified", func(stmt squirrel.SqliteStmt) {
 		ret.Complete = stmt.ColumnInt(0) != 0

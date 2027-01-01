@@ -4,12 +4,15 @@ import (
 	"io"
 	"math"
 	"os"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/go-quicktest/qt"
 
+	requestStrategy "github.com/anacrolix/torrent/internal/request-strategy"
 	"github.com/anacrolix/torrent/internal/testutil"
+	"github.com/anacrolix/torrent/metainfo"
 )
 
 // A seeder of the greeting torrent and a leecher that has it added with 2 byte chunks, so its 5
@@ -122,4 +125,28 @@ func TestPieceRequestWindowSkipsChunksOutside(t *testing.T) {
 			t.Fatal("piece didn't complete after its window was cleared")
 		}
 	}
+}
+
+// A piece that was stopped before anything arrived leaves MaxUnverifiedBytes to the others.
+func TestStoppedPieceLeavesUnverifiedBytes(t *testing.T) {
+	tt, c := newPacingTestConn(t)
+	tt.cl.config.MaxUnverifiedBytes = tt.info.PieceLength
+	wantPieces(tt, PiecePriorityNormal, 1)
+	candidates := func() []RequestIndex {
+		return slices.Clone(c.getDesiredRequestState().Requests.requestIndexes)
+	}
+	qt.Check(t, qt.DeepEquals(candidates(), []RequestIndex{0}))
+	tt.setPieceRequestWindow(0, 0, 0)
+	qt.Check(t, qt.DeepEquals(candidates(), []RequestIndex{1}))
+	// Web seeds don't take the window into account.
+	var all []pieceIndex
+	requestStrategy.GetRequestablePieces(
+		tt.clientPieceRequestOrderKey().getRequestStrategyInput(tt.cl),
+		tt.cl.pieceRequestOrder[tt.clientPieceRequestOrderKey()].pieces,
+		func(_ metainfo.Hash, i int, _ requestStrategy.PieceRequestOrderState) bool {
+			all = append(all, i)
+			return true
+		},
+	)
+	qt.Check(t, qt.DeepEquals(all, []pieceIndex{0}))
 }

@@ -2193,6 +2193,7 @@ func (c *PeerConn) remoteRejectedRequest(req Request) bool {
 	}
 	r := c.repliedRequest(req, outstanding)
 	if outstanding {
+		c.pacing.onRejected(r)
 		c.onDeletedRequest(r)
 		c.decPeakRequests()
 	}

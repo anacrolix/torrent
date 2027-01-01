@@ -1,11 +1,16 @@
 package torrent
 
 import (
+	"io"
 	"math"
 	"testing"
 	"time"
 
+	"github.com/anacrolix/missinggo/v2/filecache"
 	"github.com/go-quicktest/qt"
+
+	"github.com/anacrolix/torrent/internal/testutil"
+	"github.com/anacrolix/torrent/storage"
 )
 
 func waitFor(t *testing.T, what string, cond func() bool) {
@@ -129,4 +134,61 @@ func TestForgetChunksRefused(t *testing.T) {
 	qt.Check(t, qt.IsTrue(p.State().Complete))
 	// Its check may still be finishing.
 	waitFor(t, "the chunks to be forgotten", func() bool { return p.ForgetChunks(0, 2, nil) })
+}
+
+// The rest of a complete piece is still there after part of it is forgotten, and storage that would
+// lose it is refused before anything changes.
+func TestForgetChunksKeepsRestOfPiece(t *testing.T) {
+	resourcePieces := func(t *testing.T) storage.ClientImpl {
+		fc, err := filecache.NewCache(t.TempDir())
+		qt.Assert(t, qt.IsNil(err))
+		return storage.NewResourcePieces(fc.AsResourceProvider())
+	}
+	for _, tc := range []struct {
+		name  string
+		new   func(t *testing.T) storage.ClientImpl
+		keeps bool
+	}{
+		{"File", func(t *testing.T) storage.ClientImpl { return storage.NewFile(t.TempDir()) }, true},
+		{"MMap", func(t *testing.T) storage.ClientImpl { return storage.NewMMap(t.TempDir()) }, true},
+		{"Bolt", func(t *testing.T) storage.ClientImpl { return storage.NewBoltDB(t.TempDir()) }, true},
+		{"ResourcePieces", resourcePieces, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			impl := tc.new(t)
+			if c, ok := impl.(io.Closer); ok {
+				t.Cleanup(func() { c.Close() })
+			}
+			cfg := TestingConfig(t)
+			cfg.DefaultStorage = impl
+			cl, err := NewClient(cfg)
+			qt.Assert(t, qt.IsNil(err))
+			defer cl.Close()
+			spec := TorrentSpecFromMetaInfo(testutil.GreetingMetaInfo())
+			spec.ChunkSize = 2
+			tt, _, err := cl.AddTorrentSpec(spec)
+			qt.Assert(t, qt.IsNil(err))
+			p := tt.Piece(0)
+			_, err = p.Storage().WriteAt([]byte("hello"), 0)
+			qt.Assert(t, qt.IsNil(err))
+			qt.Assert(t, qt.IsNil(p.VerifyData()))
+			waitFor(t, "the piece to complete", func() bool { return p.State().Complete })
+
+			if tc.keeps {
+				// Its check may still be finishing.
+				waitFor(t, "the chunk to be forgotten", func() bool { return p.ForgetChunks(0, 2, nil) })
+			} else {
+				cl.lock()
+				idle := tt.piece(0).state().check == pieceCheckIdle && !tt.pieceQueuedForHash(0)
+				cl.unlock()
+				qt.Assert(t, qt.IsTrue(idle))
+				qt.Check(t, qt.IsFalse(p.ForgetChunks(0, 2, func() { t.Error("release called") })))
+			}
+			qt.Check(t, qt.Equals(p.State().Complete, !tc.keeps))
+			var b [3]byte
+			_, err = p.Storage().ReadAt(b[:], 2)
+			qt.Check(t, qt.IsNil(err))
+			qt.Check(t, qt.Equals(string(b[:]), "llo"))
+		})
+	}
 }

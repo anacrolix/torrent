@@ -1,5 +1,9 @@
 package torrent
 
+import (
+	"github.com/anacrolix/torrent/storage"
+)
+
 // ForgetChunks tells the Client that the chunks overlapping the byte range [begin, end) of the
 // piece are no longer in storage, so that they count as not having arrived. The rest of the piece
 // is kept: a responsive Reader can still read it, and if the piece is wanted only the forgotten
@@ -17,7 +21,8 @@ package torrent
 //
 // It returns false, having changed nothing and without calling release, if the range covers no
 // chunk, if the piece is being written to or hash checked, or if storage can't mark a complete
-// piece as not complete. Try again later.
+// piece as not complete. Try again later. It's always false for a complete piece if its storage
+// isn't a storage.IncompleteDataKeeper: marking the piece not complete could lose the rest of it.
 func (p Piece) ForgetChunks(begin, end int64, release func()) bool {
 	p.t.cl.lock()
 	defer p.t.cl.unlock()
@@ -64,7 +69,11 @@ func (t *Torrent) forgetPieceChunks(piece pieceIndex, begin, end int64, release 
 	}
 	// A complete piece has no chunk state: it becomes an incomplete one with every chunk arrived
 	// but those forgotten.
-	if err := p.Storage().MarkNotComplete(); err != nil {
+	ps := p.Storage()
+	if k, ok := ps.PieceImpl.(storage.IncompleteDataKeeper); !ok || !k.KeepsDataWhenNotComplete() {
+		return false
+	}
+	if err := ps.MarkNotComplete(); err != nil {
 		t.slogger().Error("marking piece not complete to forget chunks", "piece", piece, "err", err)
 		return false
 	}

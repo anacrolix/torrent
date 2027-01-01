@@ -2,6 +2,8 @@ package torrent
 
 import (
 	"time"
+
+	g "github.com/anacrolix/generics"
 )
 
 // RequestPacer decides how much one peer is asked for, and when it takes over chunks that another
@@ -29,7 +31,8 @@ type RequestedChunk struct {
 	Sent time.Time
 	// What Sent of that peer's RequestPacer returned.
 	Due time.Time
-	// How many chunks that haven't arrived are wanted before this one.
+	// How many chunks that haven't arrived, and that the peer being considered has, are wanted before
+	// this one.
 	Before int
 }
 
@@ -37,15 +40,18 @@ type RequestedChunk struct {
 // this often whether to take over one of them.
 const requestPacerRetryInterval = 100 * time.Millisecond
 
+const peerUpdateRequestsPacingReason updateRequestReason = "request pacing"
+
 // A PeerConn's side of its RequestPacer. The zero value is for a client without one.
 type requestPacing struct {
 	pacer RequestPacer
 	// What the pacer allowed at the last update. Kept, because it mustn't change during an update.
 	limit maxRequests
-	// The last update passed over requests that other peers have.
+	// The last update passed over chunks that the peer could be asked for later.
 	waiting bool
-	// RequestedChunk.Before for the requests of other peers that the current update may take over.
-	before map[RequestIndex]int
+	// Chunks the peer refused since the last update that had another reason than that or a retry. A
+	// retry doesn't ask for them again.
+	rejected map[RequestIndex]struct{}
 }
 
 func (me *requestPacing) enabled() bool {
@@ -66,10 +72,28 @@ func (p *PeerConn) pacerTakesOver(r RequestIndex, before int) bool {
 	})
 }
 
+func (me *requestPacing) onRejected(r RequestIndex) {
+	if !me.enabled() {
+		return
+	}
+	g.MakeMapIfNil(&me.rejected)
+	me.rejected[r] = struct{}{}
+}
+
+// Whether a wanted chunk can't be requested from the peer for now, whoever else was asked for it.
+func (p *PeerConn) pacingMustSkip(r RequestIndex) bool {
+	if _, ok := p.pacing.rejected[r]; ok {
+		return true
+	}
+	// Can't re-request while awaiting acknowledgement.
+	cancelled := &p.requestIndexes().Cancelled
+	return !cancelled.IsEmpty() && cancelled.Contains(r)
+}
+
 // Look again later if there's room for requests now. Nothing else would: the chunks that are left
 // are with other peers, which may have gone silent.
-func (p *PeerConn) retryRequestPacing(reason updateRequestReason) {
-	if p.updateRequestsTimer == nil || p.closed.IsSet() || reason == peerUpdateRequestsRemoteRejectReason {
+func (p *PeerConn) retryRequestPacing() {
+	if p.updateRequestsTimer == nil || p.closed.IsSet() {
 		return
 	}
 	if p.pacing.waiting && p.wireState.NumRequests() < p.pacing.limit {
@@ -83,5 +107,5 @@ func (p *PeerConn) requestPacingTimerFunc() {
 	if p.closed.IsSet() {
 		return
 	}
-	p.onNeedUpdateRequests("request pacing")
+	p.onNeedUpdateRequests(peerUpdateRequestsPacingReason)
 }

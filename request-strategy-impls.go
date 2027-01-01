@@ -74,3 +74,27 @@ func (r requestStrategyTorrent) PieceLength() int64 {
 }
 
 var _ requestStrategy.Torrent = requestStrategyTorrent{}
+
+// Input for requests to peers, which is subject to Piece.SetRequestWindow.
+type peerRequestStrategyInput struct {
+	requestStrategy.Input
+}
+
+func (r peerRequestStrategyInput) Torrent(ih metainfo.Hash) requestStrategy.Torrent {
+	return peerRequestStrategyTorrent{r.Input.Torrent(ih)}
+}
+
+type peerRequestStrategyTorrent struct {
+	requestStrategy.Torrent
+}
+
+// A piece that was stopped before any of it arrived has no unverified bytes, and won't get any. It
+// must not use up MaxUnverifiedBytes, or the pieces after it might never be requested.
+func (r peerRequestStrategyTorrent) PieceRequest(i int) bool {
+	if !r.Torrent.PieceRequest(i) {
+		return false
+	}
+	t := r.Torrent.(requestStrategyTorrent).t
+	w, ok := t.pieceRequestWindows[i]
+	return !ok || w.begin < w.end || t.piece(i).hasDirtyChunks()
+}

@@ -230,6 +230,10 @@ type mmapWithFile struct {
 }
 
 func (m mmapWithFile) Flush() error {
+	if m.mmap == nil {
+		// An empty file has no mapping.
+		return nil
+	}
 	return m.mmap.Flush()
 }
 

@@ -27,3 +27,13 @@ func TestHolepunchRendezvousFromSenderWithoutExtension(t *testing.T) {
 	qt.Assert(t, qt.IsNil(err))
 	qt.Check(t, qt.IsNil(c.onReadExtendedMsg(ourID, payload)))
 }
+
+// An error from onReadExtendedMsg ends the read loop, and so the connection.
+func TestHolepunchConnectWithoutErrCodeKeepsConn(t *testing.T) {
+	_, c := newNetworkBoundsTestConn(t, TestingConfig(t), true)
+	c.PeerExtensionIDs = map[pp.ExtensionName]pp.ExtensionNumber{utHolepunch.ExtensionName: 1}
+	c.LocalLtepProtocolMap = &c.t.cl.defaultLocalLtepProtocolMap
+	ourID := c.LocalLtepProtocolMap.toSupportedExtensionDict()[utHolepunch.ExtensionName]
+	err := c.onReadExtendedMsg(ourID, []byte{1, 0, 192, 0, 2, 1, 0x1a, 0xe1})
+	qt.Assert(t, qt.IsNil(err))
+}

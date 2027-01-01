@@ -2,6 +2,17 @@
 
 All notable changes to [anacrolix/torrent](https://github.com/anacrolix/torrent) are documented in this file.
 
+## [v1.66.3] - 2027-01-02
+
+Fixes peers that could sit idle after rejecting a request. No API changes.
+
+Changes:
+
+- Requests: when an update to a peer's requests was already pending for a Reject or a cancel (which
+  request nothing new), a later reason that needs a full update, such as a piece becoming wanted,
+  was dropped, so the peer could stay idle. The reason that allows new requests now wins; a Reject
+  on its own still doesn't trigger new requests (#1359, `698cbad5`). Thanks to @srgsf
+
 ## [v1.66.2] - 2026-12-16
 
 Fixes a data race when a torrent source fails. No API changes.

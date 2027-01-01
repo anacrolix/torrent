@@ -75,7 +75,7 @@ func (t *Torrent) initPieceRequestOrder() {
 	}
 	if _, ok := cpro[key]; !ok {
 		value := clientPieceRequestOrderValue{
-			pieces: requestStrategy.NewPieceOrder(requestStrategy.NewAjwernerBtree(), initialCap),
+			pieces: requestStrategy.NewPieceOrder(requestStrategy.NewBtree(), initialCap),
 		}
 		cpro[key] = value
 	}

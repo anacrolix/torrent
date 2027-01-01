@@ -434,7 +434,7 @@ func (p Piece) effectivePriority() (ret PiecePriority) {
 	if p.ignoreForRequests() {
 		return PiecePriorityNone
 	}
-	return p.purePriority()
+	return p.wantedPriority()
 }
 
 // Tells the Client to refetch the completion status from storage, updating priority etc. if

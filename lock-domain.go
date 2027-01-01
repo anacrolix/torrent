@@ -8,13 +8,11 @@ import (
 	"github.com/RoaringBitmap/roaring/v2"
 	g "github.com/anacrolix/generics"
 	"github.com/anacrolix/missinggo/v2/panicif"
-
-	"github.com/anacrolix/torrent/storage"
 )
 
-// A lockDomain guards the state of the Torrents in one request-order domain: a Torrent on its own,
-// or all the Torrents whose storage shares a storage.TorrentCapacity, since those share a piece
-// request order.
+// A lockDomain guards the state of one Torrent and its Peers. Torrents whose storage shares a
+// storage.TorrentCapacity still have their own domains: the capacity is shared through piece
+// priorities, which are worked out in exclusive mode. See Client.runCapacityClamp.
 //
 // There are two ways to hold the locks:
 //
@@ -118,23 +116,8 @@ func (d *lockDomain) unlock(cl *Client) {
 // turn, and keeps waiters from holding the Client read lock, which an exclusive-mode writer would
 // otherwise have to wait out.
 func (t *Torrent) callDomainTurn(f func()) {
-	for {
-		t.cl._mu.internal.RLock()
-		d := t.domain
-		t.cl._mu.internal.RUnlock()
-		moved := false
-		d.runTurn(t.cl, func() {
-			// The Torrent may have moved to its storage capacity's domain since d was read.
-			if t.domain != d {
-				moved = true
-				return
-			}
-			f()
-		})
-		if !moved {
-			return
-		}
-	}
+	// The domain is set when the Torrent is made and never changes.
+	t.domain.runTurn(t.cl, f)
 }
 
 func (d *lockDomain) runTurn(cl *Client, f func()) {
@@ -203,30 +186,6 @@ func (d *lockDomain) combine(cl *Client, first func()) {
 			return
 		}
 	}
-}
-
-// Returns the domain for Torrents with storage capacity c, making it if needed. Domains for a
-// capacity are never removed: a closed Torrent's goroutines may still lock its domain, and must
-// exclude any Torrent added later with the same capacity.
-func (cl *Client) capacityLockDomain(c storage.TorrentCapacity) *lockDomain {
-	cl.assertExclusive()
-	if d, ok := cl.capacityDomains[c]; ok {
-		return d
-	}
-	d := cl.newLockDomain()
-	g.MakeMapIfNil(&cl.capacityDomains)
-	cl.capacityDomains[c] = d
-	return d
-}
-
-// Moves the Torrent into the domain for its storage capacity, if it has one. Called in exclusive
-// mode once storage is open, so no goroutine holds the Torrent's previous domain.
-func (t *Torrent) assignLockDomain() {
-	t.cl.assertExclusive()
-	if t.storage == nil || t.storage.Capacity == nil {
-		return
-	}
-	t.domain = t.cl.capacityLockDomain(t.storage.Capacity)
 }
 
 // Panics unless the Client lock is held for write.
@@ -373,11 +332,6 @@ func (me torrentLocker) DeferUniqueUnaryFunc(arg any, action func()) {
 		return
 	}
 	me.t.activeLock().DeferUniqueUnaryFunc(arg, action)
-}
-
-// Whether the Torrent shares its storage capacity's domain, rather than having its own.
-func (t *Torrent) hasCapacityDomain() bool {
-	return t.storage != nil && t.storage.Capacity != nil && t.cl.capacityDomains[t.storage.Capacity] == t.domain
 }
 
 // Adds queue depths for the lock domains to stats. Called with the Client lock held in any mode.

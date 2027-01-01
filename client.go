@@ -69,8 +69,12 @@ type Client struct {
 	// Used in constrained situations when the lock is held exclusively. See
 	// Torrent.roaringIntIterator.
 	roaringIntIterator roaring.IntIterator
-	// Lock domains shared by Torrents with the same storage capacity. See lockDomain.
-	capacityDomains map[storage.TorrentCapacity]*lockDomain
+	// Torrents grouped by shared storage capacity. Entries are never removed. Only changes in
+	// exclusive mode. See Client.runCapacityClamp.
+	capacityGroups map[storage.TorrentCapacity]*capacityGroup
+	// Set while runCapacityClamp updates piece priorities, so those updates don't queue another
+	// run.
+	capacityClampRunning bool
 	// Every lock domain still in use, for stats.
 	lockDomainsMu sync.Mutex
 	lockDomains   map[*lockDomain]struct{}
@@ -100,10 +104,6 @@ type Client struct {
 	// info has been obtained, there's no knowing if an infohash belongs to v1 or v2. TODO: Make
 	// this a weak pointer.
 	torrentsByShortHash map[InfoHash]*Torrent
-
-	// Piece request orderings grouped by storage. Value is value type because all fields are
-	// references.
-	pieceRequestOrder map[clientPieceRequestOrderKeySumType]clientPieceRequestOrderValue
 
 	acceptLimiter map[ipStr]int
 	numHalfOpen   int

@@ -209,6 +209,42 @@ func TestValidateInfoRejectsMalformed(t *testing.T) {
 			"v1 file lengths",
 		},
 		{
+			// v1 files span the same piece count as the v2 tree, but the last piece's v1 length is
+			// shorter than its v2 length (1 < 16384), which produces a negative padding length in
+			// Torrent.hashPiece and panics zeroPrefixHashCache.clonePrefix.
+			"hybrid v1 last piece shorter than v2 single file",
+			metainfo.Info{MetaVersion: 2, Name: "x", PieceLength: 16384, Length: 16385, Pieces: make([]byte, 40), FileTree: metainfo.FileTree{
+				Dir: map[string]metainfo.FileTree{"x": {File: metainfo.FileTreeFile{Length: 2 * 16384, PiecesRoot: valid32}}},
+			}},
+			"v1 file lengths",
+		},
+		{
+			// Multi-file hybrid whose v1 total equals the raw v2 file sum (16385), but without the
+			// piece-aligning v1 pad file the last piece's v1 length is 1 while v2 expects 16384.
+			"hybrid v1 last piece shorter than v2 unpadded multi-file",
+			metainfo.Info{MetaVersion: 2, Name: "x", PieceLength: 16384, Pieces: make([]byte, 40), Files: []metainfo.FileInfo{
+				{Path: []string{"a"}, Length: 1},
+				{Path: []string{"b"}, Length: 16384},
+			}, FileTree: metainfo.FileTree{
+				Dir: map[string]metainfo.FileTree{
+					"a": {File: metainfo.FileTreeFile{Length: 1, PiecesRoot: valid32}},
+					"b": {File: metainfo.FileTreeFile{Length: 16384, PiecesRoot: valid32}},
+				},
+			}},
+			"v1 file lengths",
+		},
+		{
+			// Trailing empty v2 file must not mask the last non-empty piece's length.
+			"hybrid v1 last piece shorter than v2 with trailing empty file",
+			metainfo.Info{MetaVersion: 2, Name: "x", PieceLength: 16384, Length: 100, Pieces: make([]byte, 20), FileTree: metainfo.FileTree{
+				Dir: map[string]metainfo.FileTree{
+					"a": {File: metainfo.FileTreeFile{Length: 500, PiecesRoot: valid32}},
+					"z": {File: metainfo.FileTreeFile{Length: 0}},
+				},
+			}},
+			"v1 file lengths",
+		},
+		{
 			// A zero piece length with piece hashes is contradictory: the piece count comes from the
 			// hashes, but the last piece's v1 length is zero and panics the piece hasher.
 			"v1 zero piece length with piece hashes",
@@ -269,6 +305,29 @@ func TestValidateInfoAcceptsWellFormed(t *testing.T) {
 				Dir: map[string]metainfo.FileTree{
 					"a": {File: metainfo.FileTreeFile{Length: 100, PiecesRoot: valid32}},
 					"b": {File: metainfo.FileTreeFile{Length: 16384, PiecesRoot: valid32}},
+				},
+			}},
+		},
+		{
+			// Hybrid with a trailing v1 pad file so the last piece's v1 length exceeds its v2
+			// length (positive paddingLen).
+			"hybrid with trailing v1 pad file",
+			metainfo.Info{MetaVersion: 2, Name: "x", PieceLength: 16384, Pieces: make([]byte, 20), Files: []metainfo.FileInfo{
+				{Path: []string{"a"}, Length: 100},
+				{Path: []string{".pad", "16284"}, Length: 16284},
+			}, FileTree: metainfo.FileTree{
+				Dir: map[string]metainfo.FileTree{
+					"a": {File: metainfo.FileTreeFile{Length: 100, PiecesRoot: valid32}},
+				},
+			}},
+		},
+		{
+			// Hybrid with a trailing empty v2 file whose last non-empty piece matches v1 length.
+			"hybrid with trailing empty v2 file",
+			metainfo.Info{MetaVersion: 2, Name: "x", PieceLength: 16384, Length: 500, Pieces: make([]byte, 20), FileTree: metainfo.FileTree{
+				Dir: map[string]metainfo.FileTree{
+					"a": {File: metainfo.FileTreeFile{Length: 500, PiecesRoot: valid32}},
+					"z": {File: metainfo.FileTreeFile{Length: 0}},
 				},
 			}},
 		},
@@ -441,4 +500,67 @@ func TestSetInfoBytesUnexportedInfoFieldKey(t *testing.T) {
 	tt, _ := cl.AddTorrentOpt(AddTorrentOpts{InfoHash: metainfo.HashBytes([]byte("requested"))})
 	qt.Assert(t, qt.Not(qt.PanicMatches(func() { err = tt.SetInfoBytes(infoBytes) }, ".*")))
 	qt.Assert(t, qt.ErrorMatches(err, "info bytes don't match.*"))
+}
+
+// End-to-end: a hybrid info whose v1 lengths span the same piece count as the v2 file tree but
+// leave the last piece's v1 length shorter than its v2 length must be rejected before hashing.
+// Otherwise Torrent.hashPiece computes a negative zero-padding length, driving
+// hashWriter.leadingZeroes negative and panicking zeroPrefixHashCache.clonePrefix in the
+// unrecovered pieceHasher goroutine.
+func TestSetInfoBytesHybridV1LastPieceTooShort(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		info map[string]any
+	}{
+		{
+			name: "single file",
+			info: map[string]any{
+				"name":         "x",
+				"piece length": int64(16384),
+				"meta version": int64(2),
+				"length":       int64(16385),               // v1: 2 pieces, last V1Length=1
+				"pieces":       strings.Repeat("\x00", 40), // 2 v1 piece hashes
+				"file tree": map[string]any{
+					"x": map[string]any{"": map[string]any{
+						"length":      int64(2 * 16384), // v2: 2 pieces, last Length=16384
+						"pieces root": strings.Repeat("\x01", 32),
+					}},
+				},
+			},
+		},
+		{
+			name: "multi file equal raw total",
+			info: map[string]any{
+				"name":         "x",
+				"piece length": int64(16384),
+				"meta version": int64(2),
+				"files": []map[string]any{
+					{"length": int64(1), "path": []string{"a"}},
+					{"length": int64(16384), "path": []string{"b"}},
+				},
+				"pieces": strings.Repeat("\x00", 40),
+				"file tree": map[string]any{
+					"a": map[string]any{"": map[string]any{
+						"length":      int64(1),
+						"pieces root": strings.Repeat("\x01", 32),
+					}},
+					"b": map[string]any{"": map[string]any{
+						"length":      int64(16384),
+						"pieces root": strings.Repeat("\x02", 32),
+					}},
+				},
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			infoBytes, err := bencode.Marshal(tc.info)
+			qt.Assert(t, qt.IsNil(err))
+			cl, err := NewClient(TestingConfig(t))
+			qt.Assert(t, qt.IsNil(err))
+			defer cl.Close()
+			tt, _ := cl.AddTorrentOpt(AddTorrentOpts{InfoHash: metainfo.HashBytes(infoBytes)})
+			err = tt.SetInfoBytes(infoBytes)
+			qt.Assert(t, qt.ErrorMatches(err, ".*v1 file lengths.*"))
+		})
+	}
 }

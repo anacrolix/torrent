@@ -1,6 +1,7 @@
 package torrent
 
 import (
+	"fmt"
 	"hash"
 
 	"github.com/anacrolix/torrent/internal/zeroio"
@@ -38,6 +39,9 @@ func (w *hashWriter) Write(p []byte) (n int, err error) {
 // us a run of zeroes without materializing them: leading zeroes are accumulated, and once real data
 // has started they're written into the active hash.
 func (w *hashWriter) WriteZeroes(count int64) (written int64, err error) {
+	if count < 0 {
+		return 0, fmt.Errorf("negative zero count: %d", count)
+	}
 	if !w.startedNonZeroes {
 		w.leadingZeroes += count
 		return count, nil

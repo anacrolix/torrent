@@ -185,12 +185,27 @@ func validateInfo(info *metainfo.Info) error {
 			if int64(len(info.Pieces)/20) != numPieces {
 				return fmt.Errorf("hybrid info has %v v1 piece hashes for %v pieces", len(info.Pieces)/20, numPieces)
 			}
-			// The v1 file lengths must span the same pieces as the v2 file tree. Otherwise the last
-			// piece's v1 length (metainfo.Piece.V1Length) comes out zero or negative and panics the
-			// piece hasher.
-			if (v1Total+info.PieceLength-1)/info.PieceLength != numPieces {
+			// The v1 file lengths must span the same pieces as the v2 file tree, and the last
+			// piece's v1 length must be at least its v2 length. Otherwise metainfo.Piece.V1Length
+			// panics, or Torrent.hashPiece computes a negative zero-padding length that drives
+			// hashWriter.leadingZeroes negative and panics zeroPrefixHashCache.clonePrefix.
+			v1Pieces := v1Total / info.PieceLength
+			if v1Total%info.PieceLength != 0 {
+				v1Pieces++
+			}
+			if v1Pieces != numPieces {
 				return fmt.Errorf("hybrid info v1 file lengths span %v pieces, not %v",
-					(v1Total+info.PieceLength-1)/info.PieceLength, numPieces)
+					v1Pieces, numPieces)
+			}
+			if numPieces > 0 {
+				lastPieceV1Len := v1Total - (numPieces-1)*info.PieceLength
+				lastPieceV2Len := info.Piece(int(numPieces - 1)).Length()
+				if lastPieceV1Len < lastPieceV2Len {
+					return fmt.Errorf(
+						"hybrid info v1 file lengths leave last piece shorter than v2 (%v < %v)",
+						lastPieceV1Len, lastPieceV2Len,
+					)
+				}
 			}
 		}
 	}

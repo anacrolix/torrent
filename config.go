@@ -34,10 +34,10 @@ type ClientTrackerConfig struct {
 	TrackerInsecureSkipVerify bool
 	// Defines ListenPacket func to use for UDP tracker announcements
 	TrackerListenPacket func(network, addr string) (net.PacketConn, error)
+	// Resolves UDP tracker addresses using the request context. If nil, net.ResolveUDPAddr is used.
+	TrackerResolveUDPAddr func(ctx context.Context, network, addr string) (*net.UDPAddr, error)
 	// Deprecated. Takes a tracker's hostname and requests DNS A and AAAA records. Used in case DNS lookups
-	// require a special setup (i.e., dns-over-https). TODO: Wire back into UDP tracker client
-	// implementation, or deprecate in favour of a Client DNS resolver. It was done manually before
-	// calling the Announce.Do wrapper.
+	// require a special setup (i.e., dns-over-https). Use TrackerResolveUDPAddr for UDP trackers.
 	LookupTrackerIp func(*url.URL) ([]net.IP, error)
 	// How long to wait before retrying an announce that failed. Each further consecutive failure
 	// doubles the wait, up to FailedAnnounceMaxInterval. A tracker that has gone away is retried

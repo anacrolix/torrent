@@ -125,9 +125,10 @@ func (me *regularTrackerAnnounceDispatcher) udpSocket(network string, config *Cl
 		return s
 	}
 	s := &udp.Socket{
-		Network:      network,
-		ListenPacket: config.TrackerListenPacket,
-		Logger:       logger.With("udpTrackerNetwork", network),
+		Network:        network,
+		ListenPacket:   config.TrackerListenPacket,
+		ResolveUDPAddr: config.TrackerResolveUDPAddr,
+		Logger:         logger.With("udpTrackerNetwork", network),
 	}
 	g.MakeMapIfNil(&me.udpSockets)
 	me.udpSockets[network] = s

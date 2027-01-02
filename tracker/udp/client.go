@@ -14,6 +14,10 @@ import (
 	"github.com/protolambda/ctxlock"
 )
 
+type contextWriter interface {
+	writeContext(context.Context, []byte) (int, error)
+}
+
 // Client interacts with UDP trackers via its Writer and Dispatcher. It has no knowledge of
 // connection specifics.
 type Client struct {
@@ -166,7 +170,11 @@ func (cl *Client) writeRequest(
 		panic(err)
 	}
 	buf.Write(body)
-	_, err = cl.Writer.Write(buf.Bytes())
+	if writer, ok := cl.Writer.(contextWriter); ok {
+		_, err = writer.writeContext(ctx, buf.Bytes())
+	} else {
+		_, err = cl.Writer.Write(buf.Bytes())
+	}
 	//log.Printf("sent request with conn id %x", connId)
 	return
 }

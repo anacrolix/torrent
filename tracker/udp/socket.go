@@ -1,6 +1,7 @@
 package udp
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"net"
@@ -16,6 +17,8 @@ type Socket struct {
 	Network string
 	// Substitute for net.ListenPacket.
 	ListenPacket func(network, addr string) (net.PacketConn, error)
+	// Resolves an address using the request context. If nil, net.ResolveUDPAddr is used.
+	ResolveUDPAddr func(ctx context.Context, network, addr string) (*net.UDPAddr, error)
 	// Logger for internal errors.
 	Logger *slog.Logger
 
@@ -127,8 +130,17 @@ type socketWriter struct {
 	address string
 }
 
-func (me socketWriter) Write(p []byte) (n int, err error) {
-	addr, err := net.ResolveUDPAddr(me.s.network(), me.address)
+func (me socketWriter) Write(p []byte) (int, error) {
+	return me.writeContext(context.Background(), p)
+}
+
+func (me socketWriter) writeContext(ctx context.Context, p []byte) (n int, err error) {
+	var addr *net.UDPAddr
+	if resolve := me.s.ResolveUDPAddr; resolve != nil {
+		addr, err = resolve(ctx, me.s.network(), me.address)
+	} else {
+		addr, err = net.ResolveUDPAddr(me.s.network(), me.address)
+	}
 	if err != nil {
 		return
 	}

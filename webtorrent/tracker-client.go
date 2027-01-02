@@ -29,6 +29,11 @@ const (
 	maxTrackerMessageSize = 1 << 20
 )
 
+// The most inbound answering peer connections one tracker client holds at once: without a bound a
+// tracker could make the client create one per offer, each held until it connects or times out.
+// A var for tests.
+var maxConcurrentAnsweringPeerConnections = 128
+
 // A tracker that doesn't accept a message in this time is treated as gone: the write fails and the
 // connection is closed, which ends the read loop and starts a reconnect. A var for tests.
 var writeTimeout = 30 * time.Second
@@ -65,6 +70,9 @@ type TrackerClient struct {
 
 	// Used for stats only I think.
 	rtcPeerConns map[string]*wrappedPeerConnection
+	// Number of inbound answering peer connections currently held, bounded by
+	// maxConcurrentAnsweringPeerConnections. Guarded by mu.
+	answeringConns int
 
 	// callbacks
 	OnConnected          func(error)
@@ -276,7 +284,7 @@ func (tc *TrackerClient) Announce(event tracker.AnnounceEvent, infoHash [20]byte
 	}
 
 	// save the leecher peer connections
-	tc.storePeerConnection(fmt.Sprintf("%x", randOfferId[:]), pc)
+	tc.storePeerConnection(fmt.Sprintf("%x", randOfferId[:]), pc, false)
 
 	tc.slogger().Debug("announcing offer")
 	err = tc.announce(event, infoHash, []outboundOffer{{
@@ -296,10 +304,13 @@ func (tc *TrackerClient) Announce(event tracker.AnnounceEvent, infoHash [20]byte
 }
 
 // Remove peer conn so it doesn't come up in stats.
-func (tc *TrackerClient) removePeerConn(key string) {
+func (tc *TrackerClient) removePeerConn(key string, answering bool) {
 	tc.mu.Lock()
 	defer tc.mu.Unlock()
 	delete(tc.rtcPeerConns, key)
+	if answering {
+		tc.answeringConns--
+	}
 }
 
 func (tc *TrackerClient) announce(event tracker.AnnounceEvent, infoHash [20]byte, offers []outboundOffer) error {
@@ -449,13 +460,25 @@ func (tc *TrackerClient) handleOffer(
 	offerContext offerContext,
 	peerId string,
 ) error {
+	tc.mu.Lock()
+	if tc.answeringConns >= maxConcurrentAnsweringPeerConnections {
+		tc.mu.Unlock()
+		metrics.Add("answering peer connections dropped at limit", 1)
+		return nil
+	}
+	tc.answeringConns++
+	tc.mu.Unlock()
+
 	peerConnection, answer, err := tc.newAnsweringPeerConnection(offerContext)
 	if err != nil {
+		tc.mu.Lock()
+		tc.answeringConns--
+		tc.mu.Unlock()
 		return fmt.Errorf("creating answering peer connection: %w", err)
 	}
 
 	// save the seeder peer connections
-	tc.storePeerConnection(fmt.Sprintf("%x", offerContext.Id[:]), peerConnection)
+	tc.storePeerConnection(fmt.Sprintf("%x", offerContext.Id[:]), peerConnection, true)
 
 	response := AnnounceResponse{
 		Action:   "announce",
@@ -498,11 +521,11 @@ func (tc *TrackerClient) handleAnswer(offerId string, answer webrtc.SessionDescr
 	go tc.Announce(tracker.None, offer.infoHash)
 }
 
-func (tc *TrackerClient) storePeerConnection(offerId string, pc *wrappedPeerConnection) {
+func (tc *TrackerClient) storePeerConnection(offerId string, pc *wrappedPeerConnection, answering bool) {
 	tc.mu.Lock()
 	defer tc.mu.Unlock()
 	pc.OnClose(func() {
-		go tc.removePeerConn(offerId)
+		go tc.removePeerConn(offerId, answering)
 	})
 	g.MakeMapIfNil(&tc.rtcPeerConns)
 	tc.rtcPeerConns[offerId] = pc

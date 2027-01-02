@@ -45,3 +45,23 @@ func TestBanPeerWithoutIp(t *testing.T) {
 	qt.Assert(t, qt.IsTrue(pc.closed.IsSet()))
 	cl.banPeerIP(nil)
 }
+
+// An IPv4 address is the same peer in its 4 and 16-byte forms: a ban by one holds for the other.
+func TestBanPeerIpHoldsForBothIpv4Forms(t *testing.T) {
+	ip := net.IPv4(10, 0, 0, 1)
+	forms := map[string]net.IP{"4 bytes": ip.To4(), "16 bytes": ip.To16()}
+	for bannedForm, banned := range forms {
+		for checkedForm, checked := range forms {
+			t.Run("ban "+bannedForm+", check "+checkedForm, func(t *testing.T) {
+				cl := newTestingClient(t)
+				cl.lock()
+				defer cl.unlock()
+				qt.Check(t, qt.IsFalse(cl.badPeerIPPort(checked, 1234)))
+				cl.banPeerIP(banned)
+				qt.Check(t, qt.IsTrue(cl.badPeerIPPort(checked, 1234)))
+				qt.Check(t, qt.IsFalse(cl.badPeerIPPort(net.IPv4(10, 0, 0, 2), 1234)))
+				qt.Check(t, qt.HasLen(cl.badPeerIPs, 1))
+			})
+		}
+	}
+}

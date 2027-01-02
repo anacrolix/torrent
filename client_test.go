@@ -9,7 +9,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -982,10 +981,9 @@ func TestBadPeerIpPort(t *testing.T) {
 			2322,
 			true,
 			func(cl *Client) {
-				ipAddr, ok := netip.AddrFromSlice(net.ParseIP("10.0.0.1"))
-				qt.Assert(t, qt.IsTrue(ok))
-				cl.badPeerIPs = map[netip.Addr]struct{}{}
-				cl.badPeerIPs[ipAddr] = struct{}{}
+				cl.lock()
+				defer cl.unlock()
+				cl.banPeerIP(net.ParseIP("10.0.0.1"))
 			},
 		},
 		{

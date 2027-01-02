@@ -422,15 +422,15 @@ func (cl *Client) iterPossibleWebseedRequests() iter.Seq2[webseedUniqueRequestKe
 			if !requestStrategy.GetRequestablePieces(
 				input,
 				value.pieces,
-				func(ih metainfo.Hash, pieceIndex int, orderState requestStrategy.PieceRequestOrderState) bool {
+				func(ih metainfo.Hash, pieceIndex int, orderState requestStrategy.PieceRequestOrderState) requestStrategy.RequestPieceResult {
 					t := cl.torrentsByShortHash[ih]
 					if len(t.webSeeds) == 0 {
-						return true
+						return requestStrategy.RequestPieceConsidered
 					}
 					p := t.piece(pieceIndex)
 					cleanOpt := p.firstCleanChunk()
 					if !cleanOpt.Ok {
-						return true
+						return requestStrategy.RequestPieceConsidered
 					}
 					// Pretty sure we want this and not the order state priority. That one is for
 					// client piece request order and ignores other states like hashing, marking
@@ -460,10 +460,10 @@ func (cl *Client) iterPossibleWebseedRequests() iter.Seq2[webseedUniqueRequestKe
 								startRequest: firstRequest,
 							},
 						) {
-							return false
+							return requestStrategy.RequestPieceStop
 						}
 					}
-					return true
+					return requestStrategy.RequestPieceConsidered
 				},
 			) {
 				break

@@ -222,12 +222,12 @@ func (p *PeerConn) getDesiredRequestState() (desired desiredRequestState) {
 	// Caller-provided allocation for roaring bitmap iteration.
 	var it typedRoaring.Iterator[RequestIndex]
 	t.getRequestablePieces(
-		func(ih metainfo.Hash, pieceIndex int, pieceExtra requestStrategy.PieceRequestOrderState) bool {
+		func(ih metainfo.Hash, pieceIndex int, pieceExtra requestStrategy.PieceRequestOrderState) requestStrategy.RequestPieceResult {
 			if ih != *t.canonicalShortInfohash() {
-				return true
+				return requestStrategy.RequestPieceSkipped
 			}
 			if !p.peerHasPiece(pieceIndex) {
-				return true
+				return requestStrategy.RequestPieceSkipped
 			}
 			requestHeap.pieceStates.Set(pieceIndex, pieceExtra)
 			allowedFast := p.wireState.PeerAllowedFast().Contains(pieceIndex)
@@ -263,7 +263,10 @@ func (p *PeerConn) getDesiredRequestState() (desired desiredRequestState) {
 					stealCandidates = append(stealCandidates, r)
 				}
 			})
-			return len(requestHeap.requestIndexes) < candidateLimit
+			if len(requestHeap.requestIndexes) < candidateLimit {
+				return requestStrategy.RequestPieceConsidered
+			}
+			return requestStrategy.RequestPieceStop
 		},
 	)
 	requestHeap.requestIndexes = mergeRequestCandidates(

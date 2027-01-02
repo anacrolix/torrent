@@ -8,6 +8,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"runtime"
 	"sync/atomic"
 
 	"github.com/anacrolix/sync"
@@ -30,6 +31,10 @@ func init() {
 func newDefaultFileIo() fileIo {
 	s, ok := os.LookupEnv("TORRENT_STORAGE_DEFAULT_FILE_IO")
 	if !ok {
+		// OpenBSD lacks SEEK_DATA and mmap is a poor fit there; prefer classic IO.
+		if runtime.GOOS == "openbsd" {
+			return newClassicFileIo()
+		}
 		return &mmapFileIo{modes: defaultFileModes}
 	}
 	switch s {
